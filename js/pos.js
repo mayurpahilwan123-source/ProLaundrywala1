@@ -1389,6 +1389,141 @@
       }
       .dc-recheck-row.done .dc-rc-step-val { color: #15803D; }
       .dc-recheck-row.partial .dc-rc-step-val { color: #C2410C; }
+
+      /* Verify Tab: 2 Sections (Online Payments + Unpaid by Date 1-Tap Paid) */
+      .vp-seg {
+        display: grid; grid-template-columns: 1fr 1fr; gap: 7px; margin-bottom: 11px;
+      }
+      .vp-seg-btn {
+        height: 40px; padding: 0 8px; border-radius: 11px;
+        border: 1.5px solid #DCECEF; background: #FFFFFF; color: #0D2B4E;
+        font-family: inherit; font-size: 12px; font-weight: 700;
+        display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+        cursor: pointer; transition: all 0.14s ease;
+      }
+      .vp-seg-btn.active {
+        background: #0D2B4E; border-color: #0D2B4E; color: #FFFFFF;
+        box-shadow: 0 3px 10px rgba(13, 43, 78, 0.18), inset 0 -2.5px 0 #EA4C0F;
+      }
+      .vp-seg-cnt {
+        font-size: 10.5px; font-weight: 700; padding: 1px 7px; border-radius: 999px;
+        background: #F1F5F9; color: #334155;
+      }
+      .vp-seg-btn.active .vp-seg-cnt {
+        background: rgba(255, 255, 255, 0.2); color: #FFFFFF;
+      }
+      .vp-card {
+        background: #FFFFFF; border: 1px solid #E6EEF5; border-radius: 14px;
+        padding: 12px; margin-bottom: 10px;
+        box-shadow: 0 2px 8px rgba(13, 43, 78, 0.04);
+      }
+      .vp-chips {
+        display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; margin-bottom: 8px;
+        scrollbar-width: none; -ms-overflow-style: none;
+      }
+      .vp-chips::-webkit-scrollbar { display: none; }
+      .vp-chip {
+        border: 1px solid #DCECEF; background: #F8FCFD; color: #0D2B4E;
+        border-radius: 999px; padding: 5px 11px; font-family: inherit;
+        font-size: 11px; font-weight: 700; white-space: nowrap; cursor: pointer; flex-shrink: 0;
+      }
+      .vp-chip.active {
+        background: #0097A7; border-color: #0097A7; color: #FFFFFF;
+      }
+      .vp-dates {
+        display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px;
+      }
+      .vp-dates label {
+        display: block; font-size: 10px; font-weight: 700; color: #64748B;
+        text-transform: uppercase; letter-spacing: 0.03em; margin-bottom: 3px;
+      }
+      .vp-date-inp {
+        width: 100%; height: 37px; padding: 0 9px; border-radius: 9px;
+        border: 1.5px solid #DCECEF; background: #FFFFFF; color: #0D2B4E;
+        font-family: inherit; font-size: 12px; font-weight: 600; box-sizing: border-box;
+      }
+      .vp-search {
+        width: 100%; height: 38px; padding: 0 11px; border-radius: 9px;
+        border: 1.5px solid #DCECEF; background: #F8FCFD; color: #0D2B4E;
+        font-family: inherit; font-size: 12.5px; box-sizing: border-box; margin-bottom: 8px;
+      }
+      .vp-mode-row {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        padding-top: 6px; border-top: 1px dashed #E6EEF5;
+      }
+      .vp-mode-lbl { font-size: 11px; font-weight: 700; color: #64748B; white-space: nowrap; }
+      .vp-mode-pills { display: flex; gap: 5px; }
+      .vp-mode-pill {
+        border: 1px solid #CBD5E1; background: #FFFFFF; color: #334155;
+        border-radius: 8px; padding: 4px 10px; font-family: inherit;
+        font-size: 11px; font-weight: 700; cursor: pointer;
+      }
+      .vp-mode-pill.active {
+        background: #0D2B4E; border-color: #0D2B4E; color: #FFFFFF;
+      }
+      .vp-sum-bar {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        padding: 10px 12px; margin-bottom: 9px; border-radius: 13px;
+        background: #F8FCFD; border: 1px solid #DCECEF;
+      }
+      .vp-sum-info strong { display: block; font-size: 13.5px; color: #0D2B4E; }
+      .vp-sum-info small { display: block; font-size: 11px; color: #BE123C; font-weight: 700; margin-top: 1px; }
+      .vp-bulk-btn {
+        height: 36px; padding: 0 12px; border: none; border-radius: 9px;
+        background: #0D2B4E; color: #FFFFFF; font-family: inherit;
+        font-size: 11.5px; font-weight: 700; cursor: pointer; white-space: nowrap; flex-shrink: 0;
+      }
+      .vp-bulk-btn:active { transform: scale(0.96); }
+      .vp-bulk-btn:disabled { opacity: 0.45; cursor: default; }
+      .vp-bill-card {
+        display: flex; align-items: center; justify-content: space-between; gap: 10px;
+        padding: 11px 12px; margin-bottom: 8px; border-radius: 13px;
+        background: #FFFFFF; border: 1px solid #E6EEF5;
+        box-shadow: 0 2px 6px rgba(13, 43, 78, 0.03); cursor: pointer;
+      }
+      .vp-bill-card:active { transform: scale(0.99); }
+      .vp-bill-info { min-width: 0; flex: 1; }
+      .vp-bill-name {
+        font-size: 14px; font-weight: 700; color: #0D2B4E;
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      }
+      .vp-bill-meta {
+        font-size: 11px; color: #64748B; margin-top: 2px;
+        display: flex; align-items: center; gap: 5px; flex-wrap: wrap;
+      }
+      .vp-st-tag {
+        font-size: 9px; font-weight: 700; padding: 1.5px 6px; border-radius: 6px;
+      }
+      .vp-st-tag.UNPAID { background: #FDEBD3; color: #C2410C; }
+      .vp-st-tag.PARTIAL { background: #E0F2FE; color: #0369A1; }
+      .vp-bill-right {
+        display: flex; align-items: center; gap: 9px; flex-shrink: 0;
+      }
+      .vp-bill-due { text-align: right; }
+      .vp-bill-due strong { display: block; font-size: 14px; color: #0D2B4E; white-space: nowrap; }
+      .vp-bill-due small { display: block; font-size: 9.5px; color: #64748B; }
+      .vp-paid-btn {
+        height: 35px; padding: 0 12px; border: none; border-radius: 9px;
+        background: #16A34A; color: #FFFFFF; font-family: inherit;
+        font-size: 12px; font-weight: 700; cursor: pointer; white-space: nowrap;
+        display: inline-flex; align-items: center; gap: 4px;
+        box-shadow: 0 2px 6px rgba(22, 163, 74, 0.24);
+      }
+      .vp-paid-btn:active { transform: scale(0.94); }
+      .vp-paid-btn:disabled { opacity: 0.55; }
+      .vp-undo-bar {
+        position: fixed; left: 14px; right: 14px; bottom: 78px; z-index: 9990;
+        max-width: 440px; margin: 0 auto;
+        background: #0F172A; color: #FFFFFF; border-radius: 12px;
+        padding: 10px 14px; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+        box-shadow: 0 10px 26px rgba(15, 23, 42, 0.35); font-size: 12.5px; font-weight: 600;
+      }
+      .vp-undo-btn {
+        border: 1px solid rgba(255,255,255,0.28); background: rgba(255,255,255,0.12);
+        color: #FFFFFF; border-radius: 8px; padding: 4px 11px;
+        font-family: inherit; font-size: 11.5px; font-weight: 700; cursor: pointer;
+        white-space: nowrap; flex-shrink: 0;
+      }
     `;
     document.head.appendChild(s);
   }
@@ -7842,7 +7977,221 @@
     }
   };
 
-  // ==================== VERIFY PAYMENTS SUBTAB (PRO-CUSTOMER "I HAVE PAID") ====================
+  // ==================== VERIFY PAYMENTS SUBTAB (ONLINE PAYMENTS + UNPAID BY DATE 1-TAP PAID) ====================
+  const vpState = {
+    section: null,         // 'ONLINE' | 'BY_DATE' (auto-picks ONLINE if claims exist, else BY_DATE)
+    preset: 'THIS_MONTH',  // TODAY | YESTERDAY | 7D | THIS_MONTH | ALL | CUSTOM
+    from: '',
+    to: '',
+    query: '',
+    payMode: 'UPI',        // UPI | Cash | Bank
+    undoTimer: null
+  };
+
+  function applyVpPreset(preset) {
+    const now = new Date();
+    const y = now.getFullYear(), m = now.getMonth(), d = now.getDate();
+    const today = dateToYmd(now);
+    vpState.preset = preset;
+    if (preset === 'TODAY') {
+      vpState.from = today; vpState.to = today;
+    } else if (preset === 'YESTERDAY') {
+      const yest = dateToYmd(new Date(y, m, d - 1));
+      vpState.from = yest; vpState.to = yest;
+    } else if (preset === '7D') {
+      vpState.from = dateToYmd(new Date(y, m, d - 6)); vpState.to = today;
+    } else if (preset === 'THIS_MONTH') {
+      vpState.from = `${y}-${pad(m + 1)}-01`; vpState.to = today;
+    } else if (preset === 'ALL') {
+      vpState.from = ''; vpState.to = '';
+    }
+  }
+  applyVpPreset('THIS_MONTH');
+
+  function showVpUndoBar(prevSnap, label) {
+    const old = document.getElementById('vp-undo-bar');
+    if (old) old.remove();
+    clearTimeout(vpState.undoTimer);
+
+    const bar = document.createElement('div');
+    bar.id = 'vp-undo-bar';
+    bar.className = 'vp-undo-bar';
+    bar.innerHTML = `
+      <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">✓ ${esc(label)} marked Paid (${esc(vpState.payMode)})</span>
+      <button type="button" class="vp-undo-btn" id="vp-undo-btn">UNDO</button>
+    `;
+    document.body.appendChild(bar);
+
+    const removeBar = () => {
+      clearTimeout(vpState.undoTimer);
+      if (bar.isConnected) bar.remove();
+    };
+    vpState.undoTimer = setTimeout(removeBar, 4500);
+
+    bar.querySelector('#vp-undo-btn').onclick = async () => {
+      removeBar();
+      if (!AppDB.requireOnline()) return;
+      const role = (window.AppUser && window.AppUser.role) || 'Owner';
+      const revertPatch = {
+        paid: round2(prevSnap.paid || 0),
+        balance: round2(Number(prevSnap.total || 0) - Number(prevSnap.paid || 0)),
+        status: prevSnap.status || deriveStatus(round2(prevSnap.total || 0), round2(prevSnap.paid || 0)),
+        paymentMode: prevSnap.paymentMode || 'Unpaid',
+        expireAt: safeExpireAt(round2(prevSnap.total || 0), round2(prevSnap.paid || 0), prevSnap.status || 'UNPAID'),
+        updatedBy: role,
+        updatedAt: AppDB.serverTimestamp()
+      };
+      const localRev = { ...prevSnap, ...revertPatch, updatedAt: makeLocalTs(Date.now()) };
+      if (AppDB.txnsSync) AppDB.txnsSync.upsertLocal(localRev);
+      if (window.AppCustomerDB) window.AppCustomerDB.syncOrder(localRev);
+      showToast(`Undone — ${label} restored`);
+      renderVerifyPayments();
+      renderTransactions();
+      AppDB.collections.txns.doc(prevSnap.id).update(revertPatch).catch(() => {
+        showToast('Could not sync undo — check connection');
+      });
+    };
+  }
+
+  function getVerifyUnpaidList() {
+    const f = vpState.preset === 'ALL' ? '0000-01-01' : (vpState.from || '0000-01-01');
+    const to = vpState.preset === 'ALL' ? '9999-12-31' : (vpState.to || '9999-12-31');
+    const q = vpState.query.trim().toLowerCase();
+
+    const sortTokNum = (t) => {
+      const m = String(t.tokenNo || '').trim().match(/(\d+)$/);
+      return m ? (parseInt(m[1], 10) || 0) : 0;
+    };
+
+    return (window.AppTxns || [])
+      .filter(t => {
+        if (!t || t.type === 'PAYMENT' || t.archived) return false;
+        const tot = round2(t.total || 0);
+        const pd = round2(t.paid || 0);
+        if (round2(tot - pd) <= 0.01) return false;
+        const ymd = toYmd(t.date || t.createdAt);
+        if (ymd < f || ymd > to) return false;
+        if (!q) return true;
+        return (t.partyName || '').toLowerCase().includes(q) ||
+          String(t.tokenNo || '').toLowerCase().includes(q) ||
+          String(t.partyPhone || '').toLowerCase().includes(q);
+      })
+      .sort((a, b) => {
+        const da = toYmd(a.date || a.createdAt);
+        const db = toYmd(b.date || b.createdAt);
+        if (da !== db) return db.localeCompare(da);
+        const ta = sortTokNum(a);
+        const tb = sortTokNum(b);
+        if (ta && tb && ta !== tb) return tb - ta;
+        return tsMs(b) - tsMs(a);
+      });
+  }
+
+  async function markSingleBillPaidOneTap(txnId) {
+    if (!AppDB.requireOnline()) return;
+    if (togglingIds.has(txnId)) return;
+    const txn = (window.AppTxns || []).find(t => t.id === txnId);
+    if (!txn || txn.type === 'PAYMENT') return;
+    if (!canEditTxn(txn)) {
+      showToast('Permission denied');
+      return;
+    }
+
+    const total = round2(txn.total || 0);
+    if (total <= 0.01) return;
+    const role = (window.AppUser && window.AppUser.role) || 'Owner';
+    const label = txn.tokenNo ? `#${caps(txn.tokenNo)}` : caps(txn.partyName || 'Bill');
+    const prevSnapshot = { ...txn };
+
+    togglingIds.add(txnId);
+    const patch = {
+      paid: total,
+      balance: 0,
+      status: 'PAID',
+      paymentMode: vpState.payMode || 'UPI',
+      expireAt: safeExpireAt(total, total, 'PAID'),
+      updatedBy: role,
+      updatedAt: AppDB.serverTimestamp()
+    };
+    const localNext = { ...txn, ...patch, updatedAt: makeLocalTs(Date.now()) };
+    if (AppDB.txnsSync) AppDB.txnsSync.upsertLocal(localNext);
+    else Object.assign(txn, localNext);
+    if (window.AppCustomerDB) window.AppCustomerDB.syncOrder(localNext);
+
+    showVpUndoBar(prevSnapshot, label);
+    renderVerifyPayments();
+    renderTransactions();
+
+    AppDB.collections.txns.doc(txnId).update(patch).catch(() => {
+      if (AppDB.txnsSync) AppDB.txnsSync.upsertLocal(prevSnapshot);
+      else Object.assign(txn, prevSnapshot);
+      showToast('Failed to sync payment — reverted');
+      renderVerifyPayments();
+      renderTransactions();
+    }).finally(() => {
+      togglingIds.delete(txnId);
+    });
+  }
+
+  async function markBulkBillsPaid(bills, btnEl) {
+    if (!AppDB.requireOnline()) return;
+    if (!bills.length) return;
+    const editable = bills.filter(t => canEditTxn(t));
+    if (!editable.length) {
+      showToast('Permission denied');
+      return;
+    }
+    const totalDue = round2(editable.reduce((s, t) => s + Math.max(0, round2(Number(t.total || 0) - Number(t.paid || 0))), 0));
+    const ok = confirm(`Mark all ${editable.length} unpaid bill(s) (${fmtRs(totalDue)}) as PAID via ${vpState.payMode}?`);
+    if (!ok) return;
+
+    if (btnEl) { btnEl.disabled = true; btnEl.textContent = 'Saving...'; }
+    const role = (window.AppUser && window.AppUser.role) || 'Owner';
+    const nowLocal = makeLocalTs(Date.now());
+
+    try {
+      for (let i = 0; i < editable.length; i += 350) {
+        const chunk = editable.slice(i, i + 350);
+        const batch = AppDB.db.batch();
+        chunk.forEach(t => {
+          const total = round2(t.total || 0);
+          batch.update(AppDB.collections.txns.doc(t.id), {
+            paid: total,
+            balance: 0,
+            status: 'PAID',
+            paymentMode: vpState.payMode || 'UPI',
+            expireAt: safeExpireAt(total, total, 'PAID'),
+            updatedBy: role,
+            updatedAt: AppDB.serverTimestamp()
+          });
+        });
+        await batch.commit();
+        chunk.forEach(t => {
+          const total = round2(t.total || 0);
+          const localNext = {
+            ...t,
+            paid: total,
+            balance: 0,
+            status: 'PAID',
+            paymentMode: vpState.payMode || 'UPI',
+            expireAt: safeExpireAt(total, total, 'PAID'),
+            updatedBy: role,
+            updatedAt: nowLocal
+          };
+          if (AppDB.txnsSync) AppDB.txnsSync.upsertLocal(localNext);
+          else Object.assign(t, localNext);
+          if (window.AppCustomerDB) window.AppCustomerDB.syncOrder(localNext);
+        });
+      }
+      showToast(`Marked ${editable.length} bill(s) Paid (${fmtRs(totalDue)}) ✓`);
+      renderVerifyPayments();
+      renderTransactions();
+    } catch {
+      showToast('Bulk update failed — check connection');
+      if (btnEl) { btnEl.disabled = false; btnEl.textContent = `Mark All Paid (${editable.length})`; }
+    }
+  }
+
   function renderVerifyPayments() {
     const listEl = document.getElementById('verify-payments-list');
     const badgeEl = document.getElementById('verify-tab-badge');
@@ -7860,99 +8209,262 @@
     }
     if (!listEl) return;
 
-    if (!pending.length) {
-      listEl.innerHTML = `
-        <div class="empty-state" style="padding:32px 18px;">
-          <p style="color:#0D2B4E;margin-bottom:4px;">No pending payment verifications</p>
-          <small>When customers tap "I Have Paid" in ProCustomer, their bills will appear here for 1-tap verification.</small>
-        </div>`;
+    if (!vpState.section) {
+      vpState.section = pending.length > 0 ? 'ONLINE' : 'BY_DATE';
+    }
+
+    const unpaidList = getVerifyUnpaidList();
+    const unpaidDueSum = round2(unpaidList.reduce((s, t) => s + Math.max(0, round2(Number(t.total || 0) - Number(t.paid || 0))), 0));
+
+    const segHtml = `
+      <div class="vp-seg" id="vp-seg">
+        <button type="button" class="vp-seg-btn ${vpState.section === 'ONLINE' ? 'active' : ''}" data-vps="ONLINE">
+          <span>Online Payments</span>
+          <span class="vp-seg-cnt">${pending.length}</span>
+        </button>
+        <button type="button" class="vp-seg-btn ${vpState.section === 'BY_DATE' ? 'active' : ''}" data-vps="BY_DATE">
+          <span>Unpaid by Date</span>
+          <span class="vp-seg-cnt">${unpaidList.length}</span>
+        </button>
+      </div>`;
+
+    if (vpState.section === 'ONLINE') {
+      const onlineHtml = !pending.length
+        ? `<div class="empty-state" style="padding:32px 18px;">
+            <p style="color:#0D2B4E;margin-bottom:4px;">No pending online verifications</p>
+            <small>When customers tap "I Have Paid" in ProCustomer, their bills will appear here for 1-tap verification.</small>
+          </div>`
+        : pending.map(c => {
+            const local = (window.AppTxns || []).find(t => t.id === c.id);
+            const name = caps((local && local.partyName) || c.customerName || 'CUSTOMER');
+            const tok = caps((local && local.tokenNo) || c.tokenNo || '');
+            const ymd = (local && local.date) || c.date || '';
+            const total = round2((local && local.total) || c.total || 0);
+            const bal = round2(local ? (Number(local.total || 0) - Number(local.paid || 0)) : (c.balance != null ? c.balance : total));
+            const claimedAmt = round2(c.paymentClaimedAmount || bal || total);
+            const claimedMs = Number(c.paymentClaimedAtMs || 0);
+            const timeTxt = claimedMs ? new Date(claimedMs).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : '';
+            return `
+              <article class="card" style="padding:13px;margin-bottom:9px;border:1px solid #E6EEF5;">
+                <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:6px;">
+                  <div style="min-width:0;">
+                    <div style="font-size:14.5px;font-weight:700;color:#0D2B4E;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(name)}</div>
+                    <div style="font-size:11.5px;color:#64748B;margin-top:2px;">${tok ? `#${esc(tok)} • ` : ''}${fmtDate(ymd)}${timeTxt ? ` • Claimed at ${esc(timeTxt)}` : ''}</div>
+                  </div>
+                  <div style="text-align:right;flex-shrink:0;">
+                    <div style="font-size:15px;font-weight:700;color:#0D2B4E;">${fmtRs(claimedAmt)}</div>
+                    <span style="display:inline-block;font-size:9.5px;font-weight:700;padding:2px 7px;border-radius:999px;background:#FEF3C7;color:#B45309;margin-top:2px;">VERIFY UPI</span>
+                  </div>
+                </div>
+                ${c.paymentClaimedNote ? `<div style="font-size:11.5px;color:#475569;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;padding:5px 8px;margin-bottom:8px;">Note: ${esc(c.paymentClaimedNote)}</div>` : ''}
+                <div style="display:grid;grid-template-columns:1fr 1.6fr;gap:8px;margin-top:8px;">
+                  <button type="button" class="trk-btn-sm trk-btn-red" style="justify-content:center;height:36px;" data-vp-dismiss="${esc(c.id)}">✕ Dismiss</button>
+                  <button type="button" class="trk-btn-sm trk-btn-green" style="justify-content:center;height:36px;" data-vp-verify="${esc(c.id)}">✓ Verify &amp; Mark Paid</button>
+                </div>
+              </article>`;
+          }).join('');
+
+      listEl.innerHTML = segHtml + onlineHtml;
+
+      listEl.querySelector('#vp-seg').onclick = (e) => {
+        const b = e.target.closest('.vp-seg-btn');
+        if (!b || b.dataset.vps === vpState.section) return;
+        vpState.section = b.dataset.vps;
+        renderVerifyPayments();
+      };
+
+      listEl.querySelectorAll('[data-vp-verify]').forEach(btn => {
+        btn.onclick = async () => {
+          if (!AppDB.requireOnline()) return;
+          const id = btn.dataset.vpVerify;
+          const local = (window.AppTxns || []).find(t => t.id === id);
+          const claim = pending.find(c => c.id === id);
+          const total = round2((local && local.total) || (claim && claim.total) || 0);
+          const role = (window.AppUser && window.AppUser.role) || 'Owner';
+          btn.disabled = true;
+          btn.textContent = 'Verifying...';
+          try {
+            if (local) {
+              const patch = {
+                paid: total,
+                balance: 0,
+                status: 'PAID',
+                paymentMode: 'UPI',
+                expireAt: safeExpireAt(total, total, 'PAID'),
+                updatedBy: role,
+                updatedAt: AppDB.serverTimestamp()
+              };
+              await AppDB.collections.txns.doc(id).update(patch);
+              const localNext = { ...local, ...patch, updatedAt: makeLocalTs(Date.now()) };
+              if (AppDB.txnsSync) AppDB.txnsSync.upsertLocal(localNext);
+            }
+            if (window.AppCustomerDB && typeof AppCustomerDB.verifyClaimedOrder === 'function') {
+              await AppCustomerDB.verifyClaimedOrder(id, total);
+            }
+            showToast('Payment verified & marked Paid ✓');
+            renderVerifyPayments();
+            renderTransactions();
+          } catch {
+            btn.disabled = false;
+            btn.textContent = '✓ Verify & Mark Paid';
+            showToast('Verification failed — check connection');
+          }
+        };
+      });
+
+      listEl.querySelectorAll('[data-vp-dismiss]').forEach(btn => {
+        btn.onclick = async () => {
+          if (!AppDB.requireOnline()) return;
+          const id = btn.dataset.vpDismiss;
+          btn.disabled = true;
+          try {
+            if (window.AppCustomerDB && typeof AppCustomerDB.dismissPaymentClaim === 'function') {
+              await AppCustomerDB.dismissPaymentClaim(id);
+            }
+            showToast('Payment claim dismissed');
+            renderVerifyPayments();
+          } catch {
+            btn.disabled = false;
+            showToast('Could not dismiss claim');
+          }
+        };
+      });
       return;
     }
 
-    listEl.innerHTML = pending.map(c => {
-      const local = (window.AppTxns || []).find(t => t.id === c.id);
-      const name = caps((local && local.partyName) || c.customerName || 'CUSTOMER');
-      const tok = caps((local && local.tokenNo) || c.tokenNo || '');
-      const ymd = (local && local.date) || c.date || '';
-      const total = round2((local && local.total) || c.total || 0);
-      const bal = round2(local ? (Number(local.total || 0) - Number(local.paid || 0)) : (c.balance != null ? c.balance : total));
-      const claimedAmt = round2(c.paymentClaimedAmount || bal || total);
-      const claimedMs = Number(c.paymentClaimedAtMs || 0);
-      const timeTxt = claimedMs ? new Date(claimedMs).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : '';
-      return `
-        <article class="card" style="padding:13px;margin-bottom:9px;border:1px solid #E6EEF5;">
-          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:6px;">
-            <div style="min-width:0;">
-              <div style="font-size:14.5px;font-weight:700;color:#0D2B4E;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(name)}</div>
-              <div style="font-size:11.5px;color:#64748B;margin-top:2px;">${tok ? `#${esc(tok)} • ` : ''}${fmtDate(ymd)}${timeTxt ? ` • Claimed at ${esc(timeTxt)}` : ''}</div>
-            </div>
-            <div style="text-align:right;flex-shrink:0;">
-              <div style="font-size:15px;font-weight:700;color:#0D2B4E;">${fmtRs(claimedAmt)}</div>
-              <span style="display:inline-block;font-size:9.5px;font-weight:700;padding:2px 7px;border-radius:999px;background:#FEF3C7;color:#B45309;margin-top:2px;">VERIFY UPI</span>
-            </div>
-          </div>
-          ${c.paymentClaimedNote ? `<div style="font-size:11.5px;color:#475569;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;padding:5px 8px;margin-bottom:8px;">Note: ${esc(c.paymentClaimedNote)}</div>` : ''}
-          <div style="display:grid;grid-template-columns:1fr 1.6fr;gap:8px;margin-top:8px;">
-            <button type="button" class="trk-btn-sm trk-btn-red" style="justify-content:center;height:36px;" data-vp-dismiss="${esc(c.id)}">✕ Dismiss</button>
-            <button type="button" class="trk-btn-sm trk-btn-green" style="justify-content:center;height:36px;" data-vp-verify="${esc(c.id)}">✓ Verify &amp; Mark Paid</button>
-          </div>
-        </article>`;
-    }).join('');
+    // Section 2: Unpaid by Date (1-Tap Paid)
+    const activeSearchFocused = document.activeElement && document.activeElement.id === 'vp-search';
+    const selStart = activeSearchFocused ? document.activeElement.selectionStart : null;
 
-    listEl.querySelectorAll('[data-vp-verify]').forEach(btn => {
-      btn.onclick = async () => {
-        if (!AppDB.requireOnline()) return;
-        const id = btn.dataset.vpVerify;
-        const local = (window.AppTxns || []).find(t => t.id === id);
-        const claim = pending.find(c => c.id === id);
-        const total = round2((local && local.total) || (claim && claim.total) || 0);
-        const role = (window.AppUser && window.AppUser.role) || 'Owner';
-        btn.disabled = true;
-        btn.textContent = 'Verifying...';
-        try {
-          if (local) {
-            const patch = {
-              paid: total,
-              balance: 0,
-              status: 'PAID',
-              paymentMode: 'UPI',
-              expireAt: safeExpireAt(total, total, 'PAID'),
-              updatedBy: role,
-              updatedAt: AppDB.serverTimestamp()
-            };
-            await AppDB.collections.txns.doc(id).update(patch);
-            const localNext = { ...local, ...patch, updatedAt: makeLocalTs(Date.now()) };
-            if (AppDB.txnsSync) AppDB.txnsSync.upsertLocal(localNext);
-          }
-          if (window.AppCustomerDB && typeof AppCustomerDB.verifyClaimedOrder === 'function') {
-            await AppCustomerDB.verifyClaimedOrder(id, total);
-          }
-          showToast('Payment verified & marked Paid ✓');
-          renderVerifyPayments();
-          renderTransactions();
-        } catch {
-          btn.disabled = false;
-          btn.textContent = '✓ Verify & Mark Paid';
-          showToast('Verification failed — check connection');
-        }
+    const filterCardHtml = `
+      <div class="vp-card">
+        <div class="vp-chips" id="vp-presets">
+          <button type="button" class="vp-chip ${vpState.preset === 'TODAY' ? 'active' : ''}" data-vpp="TODAY">Today</button>
+          <button type="button" class="vp-chip ${vpState.preset === 'YESTERDAY' ? 'active' : ''}" data-vpp="YESTERDAY">Yesterday</button>
+          <button type="button" class="vp-chip ${vpState.preset === '7D' ? 'active' : ''}" data-vpp="7D">Last 7 Days</button>
+          <button type="button" class="vp-chip ${vpState.preset === 'THIS_MONTH' ? 'active' : ''}" data-vpp="THIS_MONTH">This Month</button>
+          <button type="button" class="vp-chip ${vpState.preset === 'ALL' ? 'active' : ''}" data-vpp="ALL">All Unpaid</button>
+        </div>
+        <div class="vp-dates">
+          <div>
+            <label for="vp-from">From Date</label>
+            <input type="date" id="vp-from" class="vp-date-inp" value="${esc(vpState.from)}" />
+          </div>
+          <div>
+            <label for="vp-to">To Date</label>
+            <input type="date" id="vp-to" class="vp-date-inp" value="${esc(vpState.to)}" />
+          </div>
+        </div>
+        <input type="search" id="vp-search" class="vp-search" placeholder="Filter by customer name or token..." value="${esc(vpState.query)}" />
+        <div class="vp-mode-row">
+          <span class="vp-mode-lbl">1-Tap Payment Mode</span>
+          <div class="vp-mode-pills" id="vp-modes">
+            <button type="button" class="vp-mode-pill ${vpState.payMode === 'UPI' ? 'active' : ''}" data-vpm="UPI">UPI</button>
+            <button type="button" class="vp-mode-pill ${vpState.payMode === 'Cash' ? 'active' : ''}" data-vpm="Cash">Cash</button>
+            <button type="button" class="vp-mode-pill ${vpState.payMode === 'Bank' ? 'active' : ''}" data-vpm="Bank">Bank</button>
+          </div>
+        </div>
+      </div>`;
+
+    const summaryBarHtml = `
+      <div class="vp-sum-bar">
+        <div class="vp-sum-info">
+          <strong>${unpaidList.length} Unpaid ${unpaidList.length === 1 ? 'Bill' : 'Bills'}</strong>
+          <small>Total Due: ${fmtRs(unpaidDueSum)}</small>
+        </div>
+        <button type="button" class="vp-bulk-btn" id="vp-bulk-btn" ${unpaidList.length ? '' : 'disabled'}>Mark All Paid (${unpaidList.length})</button>
+      </div>`;
+
+    const billsHtml = !unpaidList.length
+      ? `<div class="empty-state" style="padding:28px 16px;">
+          <p style="color:#0D2B4E;margin-bottom:4px;">All clear in this date range!</p>
+          <small>No unpaid or partial bills found for the selected dates.</small>
+        </div>`
+      : unpaidList.map(t => {
+          const total = round2(t.total || 0);
+          const paid = round2(t.paid || 0);
+          const bal = round2(total - paid);
+          const st = t.status || deriveStatus(total, paid);
+          const ymd = toYmd(t.date || t.createdAt);
+          const liveP = t.partyId ? window.AppParties.find(p => p.id === t.partyId) : null;
+          const name = caps((liveP && liveP.name) || t.partyName || 'CUSTOMER');
+          const tok = t.tokenNo ? `#${esc(caps(t.tokenNo))}` : '';
+          return `
+            <article class="vp-bill-card" data-vp-open="${esc(t.id)}">
+              <div class="vp-bill-info">
+                <div class="vp-bill-name">${esc(name)}</div>
+                <div class="vp-bill-meta">
+                  ${tok ? `<strong>${tok}</strong> •` : ''}
+                  <span>${fmtDate(ymd)}</span>
+                  <span class="vp-st-tag ${st === 'PARTIAL' ? 'PARTIAL' : 'UNPAID'}">${st === 'PARTIAL' ? 'PARTIAL' : 'UNPAID'}</span>
+                </div>
+              </div>
+              <div class="vp-bill-right">
+                <div class="vp-bill-due">
+                  <strong>${fmtRs(bal)}</strong>
+                  ${st === 'PARTIAL' ? `<small>of ${fmtRs(total)}</small>` : ''}
+                </div>
+                <button type="button" class="vp-paid-btn" data-vp-onepaid="${esc(t.id)}">✓ Paid</button>
+              </div>
+            </article>`;
+        }).join('');
+
+    listEl.innerHTML = segHtml + filterCardHtml + summaryBarHtml + billsHtml;
+
+    listEl.querySelector('#vp-seg').onclick = (e) => {
+      const b = e.target.closest('.vp-seg-btn');
+      if (!b || b.dataset.vps === vpState.section) return;
+      vpState.section = b.dataset.vps;
+      renderVerifyPayments();
+    };
+    listEl.querySelector('#vp-presets').onclick = (e) => {
+      const b = e.target.closest('.vp-chip');
+      if (!b) return;
+      applyVpPreset(b.dataset.vpp);
+      renderVerifyPayments();
+    };
+    listEl.querySelector('#vp-from').onchange = (e) => {
+      vpState.from = e.target.value;
+      vpState.preset = 'CUSTOM';
+      renderVerifyPayments();
+    };
+    listEl.querySelector('#vp-to').onchange = (e) => {
+      vpState.to = e.target.value;
+      vpState.preset = 'CUSTOM';
+      renderVerifyPayments();
+    };
+    const sInp = listEl.querySelector('#vp-search');
+    if (sInp) {
+      sInp.oninput = () => {
+        vpState.query = sInp.value;
+        renderVerifyPayments();
+      };
+      if (activeSearchFocused) {
+        sInp.focus();
+        try { if (typeof selStart === 'number') sInp.setSelectionRange(selStart, selStart); } catch {}
+      }
+    }
+    listEl.querySelector('#vp-modes').onclick = (e) => {
+      const b = e.target.closest('.vp-mode-pill');
+      if (!b) return;
+      vpState.payMode = b.dataset.vpm;
+      renderVerifyPayments();
+    };
+    const bulkBtn = listEl.querySelector('#vp-bulk-btn');
+    if (bulkBtn) {
+      bulkBtn.onclick = () => markBulkBillsPaid(unpaidList, bulkBtn);
+    }
+    listEl.querySelectorAll('[data-vp-onepaid]').forEach(btn => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        markSingleBillPaidOneTap(btn.dataset.vpOnepaid);
       };
     });
-
-    listEl.querySelectorAll('[data-vp-dismiss]').forEach(btn => {
-      btn.onclick = async () => {
-        if (!AppDB.requireOnline()) return;
-        const id = btn.dataset.vpDismiss;
-        btn.disabled = true;
-        try {
-          if (window.AppCustomerDB && typeof AppCustomerDB.dismissPaymentClaim === 'function') {
-            await AppCustomerDB.dismissPaymentClaim(id);
-          }
-          showToast('Payment claim dismissed');
-          renderVerifyPayments();
-        } catch {
-          btn.disabled = false;
-          showToast('Could not dismiss claim');
-        }
+    listEl.querySelectorAll('[data-vp-open]').forEach(card => {
+      card.onclick = (e) => {
+        if (e.target.closest('[data-vp-onepaid]')) return;
+        const id = card.dataset.vpOpen;
+        if (id) openTxnDetail(id);
       };
     });
   }
@@ -7964,6 +8476,7 @@
 
   function refreshPosUI() {
     renderTransactions();
+    if (document.getElementById('verify-payments-list')) renderVerifyPayments();
     if (activeTxnId && !document.getElementById('pos-form') && !document.querySelector('.pos-modal-bg') && !document.querySelector('.pb-modal-bg')) {
       const mod = document.getElementById('module-screen');
       if (mod && !mod.classList.contains('hidden')) openTxnDetail(activeTxnId);

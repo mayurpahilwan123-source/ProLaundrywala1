@@ -2094,25 +2094,23 @@
           const updatedPrimaryParties = [];
           const localTxnUpdates = [];
 
-          // 1. Rename-only parties + their bills
-          for (const item of renames) {
+          // Build a map of partyId -> target bill update info (fast, 0 sequential waits)
+          const targetByPartyId = new Map();
+
+          renames.forEach(item => {
             ops.push({
               ref: AppDB.collections.parties.doc(item.party.id),
               data: { name: item.cleanedName, updatedAt: AppDB.serverTimestamp() }
             });
             updatedPrimaryParties.push({ ...item.party, name: item.cleanedName });
-            const tSnap = await AppDB.collections.txns.where('partyId', '==', item.party.id).get();
-            tSnap.docs.forEach(d => {
-              ops.push({
-                ref: d.ref,
-                data: { partyName: item.cleanedName, updatedAt: AppDB.serverTimestamp() }
-              });
-              localTxnUpdates.push({ id: d.id, partyId: item.party.id, partyName: item.cleanedName });
+            targetByPartyId.set(item.party.id, {
+              partyId: item.party.id,
+              partyName: item.cleanedName,
+              partyPhone: null
             });
-          }
+          });
 
-          // 2. Confirmed Auto-Club groups
-          for (const g of activeClubs) {
+          activeClubs.forEach(g => {
             const primary = g.members[0].party;
             const dups = g.members.slice(1).map(m => m.party);
             const allMembers = g.members.map(m => m.party);
@@ -2135,22 +2133,11 @@
             });
             updatedPrimaryParties.push({ ...primary, name: g.cleanName, phone: mPhone, address: mAddr, openingBalance: mOpen, notes: mNotes });
 
-            const snaps = await Promise.all(allMembers.map(p => AppDB.collections.txns.where('partyId', '==', p.id).get()));
-            const seenTx = new Set();
-            snaps.forEach(sn => {
-              sn.docs.forEach(d => {
-                if (seenTx.has(d.id)) return;
-                seenTx.add(d.id);
-                ops.push({
-                  ref: d.ref,
-                  data: {
-                    partyId: primary.id,
-                    partyName: g.cleanName,
-                    partyPhone: mPhone,
-                    updatedAt: AppDB.serverTimestamp()
-                  }
-                });
-                localTxnUpdates.push({ id: d.id, partyId: primary.id, partyName: g.cleanName, partyPhone: mPhone });
+            allMembers.forEach(p => {
+              targetByPartyId.set(p.id, {
+                partyId: primary.id,
+                partyName: g.cleanName,
+                partyPhone: mPhone
               });
             });
 
@@ -2158,6 +2145,48 @@
               dupIdsToDelete.push(d.id);
               dupObjsForCustomerDb.push(d);
             });
+          });
+
+          // Fetch linked bills in fast parallel `in` chunks (10 partyIds per query, 8 queries at a time)
+          const allPartyIds = Array.from(targetByPartyId.keys());
+          const inChunks = [];
+          for (let i = 0; i < allPartyIds.length; i += 10) {
+            inChunks.push(allPartyIds.slice(i, i + 10));
+          }
+          const seenTx = new Set();
+          let scannedChunks = 0;
+          if (pxProg) pxProg.textContent = `Finding linked bills (0 / ${allPartyIds.length} parties)...`;
+
+          for (let i = 0; i < inChunks.length; i += 8) {
+            const wave = inChunks.slice(i, i + 8);
+            const snaps = await Promise.all(
+              wave.map(chunk => AppDB.collections.txns.where('partyId', 'in', chunk).get())
+            );
+            snaps.forEach(sn => {
+              sn.docs.forEach(d => {
+                if (seenTx.has(d.id)) return;
+                seenTx.add(d.id);
+                const td = d.data() || {};
+                const tgt = targetByPartyId.get(td.partyId);
+                if (!tgt) return;
+                const updData = {
+                  partyId: tgt.partyId,
+                  partyName: tgt.partyName,
+                  updatedAt: AppDB.serverTimestamp()
+                };
+                if (tgt.partyPhone != null) updData.partyPhone = tgt.partyPhone;
+                ops.push({ ref: d.ref, data: updData });
+                localTxnUpdates.push({
+                  id: d.id,
+                  partyId: tgt.partyId,
+                  partyName: tgt.partyName,
+                  ...(tgt.partyPhone != null ? { partyPhone: tgt.partyPhone } : {})
+                });
+              });
+            });
+            scannedChunks += wave.length;
+            const doneParties = Math.min(allPartyIds.length, scannedChunks * 10);
+            if (pxProg) pxProg.textContent = `Finding linked bills (${doneParties} / ${allPartyIds.length} parties)...`;
           }
 
           // Commit updates in chunks of 350

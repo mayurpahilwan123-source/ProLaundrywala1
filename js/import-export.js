@@ -73,15 +73,16 @@
     return caps(name).replace(/\s+/g, ' ').trim();
   }
   function hasAvmPrefix(name) {
-    return /^AVM(?:[\s._-]+C)?[\s._-]+\S/i.test(String(name || '').trim());
+    return /^AVM(?:[\s._-]*C)?[\s._-]+\S/i.test(String(name || '').trim());
   }
   function stripAvmPrefix(name) {
-    return caps(String(name || '').trim().replace(/^AVM(?:[\s._-]+C)?[\s._-]+/i, '')).replace(/\s+/g, ' ').trim();
+    return caps(String(name || '').trim().replace(/^AVM(?:[\s._-]*C)?[\s._-]+/i, '')).replace(/\s+/g, ' ').trim();
   }
 
   // --- Custom Prefix Stripper + Exact-Name Auto-Club Helpers ---
+  const DEFAULT_IMPORT_PREFIXES = 'AVMC, AVM C, AVM, ACM C, C, HDFC';
   const pxState = {
-    rawInput: 'AVM, AVM C, ACM C, C, HDFC',
+    rawInput: DEFAULT_IMPORT_PREFIXES,
     preview: null,   // { prefixes, clubGroups, renameOnly, totalAffected }
     subTab: 'CLUB'   // 'CLUB' | 'RENAME'
   };
@@ -224,8 +225,22 @@
     return Number.isFinite(n) && n > 0 ? n : null;
   }
   function parseFlexibleDate(val) {
+    if (val instanceof Date && !Number.isNaN(val.getTime())) {
+      return `${val.getFullYear()}-${pad(val.getMonth() + 1)}-${pad(val.getDate())}`;
+    }
     const s = String(val || '').trim();
     if (!s) return todayLocal();
+    // Excel serial date number (e.g. 45658 -> 2025-01-01)
+    if (/^\d{5}(?:\.\d+)?$/.test(s)) {
+      const serial = parseFloat(s);
+      if (serial >= 35000 && serial <= 65000) {
+        const utcMs = Math.round((serial - 25569) * 86400 * 1000);
+        const d = new Date(utcMs);
+        if (!Number.isNaN(d.getTime())) {
+          return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
+        }
+      }
+    }
     // YYYY-MM-DD or ISO
     let m = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/);
     if (m) return `${m[1]}-${pad(m[2])}-${pad(m[3])}`;
@@ -1101,6 +1116,67 @@
     return rows.filter(r => r.some(c => String(c).trim() !== ''));
   }
 
+  function isExcelFile(file) {
+    const nm = String((file && file.name) || '').toLowerCase();
+    return nm.endsWith('.xlsx') || nm.endsWith('.xls') || nm.endsWith('.ods');
+  }
+
+  function formatExcelCell(val) {
+    if (val == null) return '';
+    if (val instanceof Date && !Number.isNaN(val.getTime())) {
+      return `${val.getFullYear()}-${pad(val.getMonth() + 1)}-${pad(val.getDate())}`;
+    }
+    return String(val).trim();
+  }
+
+  function sheetToRowsClean(wb, sheetName) {
+    const ws = wb.Sheets[sheetName];
+    if (!ws) return [];
+    const rawRows = window.XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: true });
+    return rawRows
+      .map(r => (Array.isArray(r) ? r.map(formatExcelCell) : []))
+      .filter(r => r.some(c => c !== ''));
+  }
+
+  async function readSpreadsheetFile(file) {
+    if (!file) throw new Error('No file selected');
+    if (isExcelFile(file)) {
+      if (!window.XLSX || typeof window.XLSX.read !== 'function') {
+        throw new Error('Excel reader not loaded — check internet connection or upload CSV');
+      }
+      const buf = await file.arrayBuffer();
+      const wb = window.XLSX.read(buf, { type: 'array', cellDates: true });
+      const sheets = {};
+      const sheetNames = (wb.SheetNames || []).slice();
+      let bestSheet = sheetNames[0] || '';
+      let bestLen = -1;
+      sheetNames.forEach(sn => {
+        const rows = sheetToRowsClean(wb, sn);
+        sheets[sn] = rows;
+        if (rows.length > bestLen) {
+          bestLen = rows.length;
+          bestSheet = sn;
+        }
+      });
+      return {
+        isExcel: true,
+        sheetNames,
+        activeSheet: bestSheet,
+        sheets,
+        rows: sheets[bestSheet] || []
+      };
+    }
+    const text = await file.text();
+    const rows = parseCSV(text);
+    return {
+      isExcel: false,
+      sheetNames: [],
+      activeSheet: '',
+      sheets: {},
+      rows
+    };
+  }
+
   function csvCell(val) {
     let s = String(val == null ? '' : val);
     // Prevent CSV formula injection while leaving negative numbers alone
@@ -1305,15 +1381,17 @@
     });
   }
 
-  // --- Group CSV rows into bills according to mapping ---
-  function buildVyaparPreview(dataRows, colMap, unpaidOnly, skipNonSale) {
+  // --- Group Excel/CSV rows into bills according to mapping (with optional pre-import prefix stripping) ---
+  function buildVyaparPreview(dataRows, colMap, unpaidOnly, skipNonSale, stripPrefixes = true, prefixRaw = DEFAULT_IMPORT_PREFIXES) {
     const get = (row, field) => (colMap[field] != null && row[colMap[field]] != null) ? String(row[colMap[field]]).trim() : '';
     const defaultOutlet = (window.AppOutlets && typeof window.AppOutlets.getDefault === 'function')
       ? window.AppOutlets.getDefault()
       : 'AVM 1';
+    const activePrefixes = stripPrefixes ? parsePrefixList(prefixRaw) : [];
     const groups = new Map();
     let skippedTypeRows = 0;
     let skippedCancelledCount = 0;
+    let strippedPrefixBills = 0;
 
     dataRows.forEach((row, idx) => {
       const txnType = normalizeHeader(get(row, 'txnType'));
@@ -1329,7 +1407,11 @@
 
       const rawParty = get(row, 'partyName');
       const rawPhone = cleanPhoneDisplay(get(row, 'phone'));
-      const partyName = caps(rawParty || (rawPhone ? 'CUSTOMER ' + rawPhone.slice(-4) : ''));
+      const basePartyName = caps(rawParty || (rawPhone ? 'CUSTOMER ' + rawPhone.slice(-4) : '')).replace(/\s+/g, ' ').trim();
+      const partyName = (activePrefixes.length && basePartyName)
+        ? stripCustomPrefixes(basePartyName, activePrefixes)
+        : basePartyName;
+      const wasStripped = Boolean(basePartyName && partyName && partyName !== basePartyName);
       if (!partyName) return;
 
       const date = parseFlexibleDate(get(row, 'date'));
@@ -1350,6 +1432,7 @@
 
       const key = tokenNo ? `OUT:${outlet}|TOK:${tokenNo}|P:${partyName}` : `ROW:${idx}|D:${date}|P:${partyName}`;
       if (!groups.has(key)) {
+        if (wasStripped) strippedPrefixBills++;
         groups.set(key, {
           key, date, tokenNo, outlet, partyName, phone: rawPhone, address, payMode,
           items: [], rowSum: 0, headerTotal: 0, paidVal: null, balVal: null, statusText: '', notes: []
@@ -1507,6 +1590,7 @@
       skippedPaidCount,
       skippedCancelledCount,
       skippedTypeRows,
+      strippedPrefixBills,
       maxTok,
       maxTokByOutlet,
       totalUnpaidSum
@@ -1881,10 +1965,10 @@
         ${!pickerSupported ? `<div class="ie-muted" style="margin-top:6px;margin-bottom:4px;">Use <strong>Chrome on Android</strong> for direct picking, or upload a <strong>.vcf</strong> file from Google Contacts / Phone app below.</div>` : ''}
         <div class="ie-btn-row">
           <button type="button" class="ie-btn primary" id="ie-vcf-btn">Upload .VCF File</button>
-          <button type="button" class="ie-btn" id="ie-pcsv-btn">Upload Parties CSV</button>
+          <button type="button" class="ie-btn" id="ie-pcsv-btn">Parties Excel / CSV</button>
         </div>
         <input type="file" id="ie-vcf-input" class="ie-file-input" accept=".vcf,text/vcard,text/x-vcard" />
-        <input type="file" id="ie-pcsv-input" class="ie-file-input" accept=".csv,text/csv" />
+        <input type="file" id="ie-pcsv-input" class="ie-file-input" accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv" />
         <div class="ie-progress" id="ie-ct-progress"></div>
       </div>
 
@@ -2319,14 +2403,14 @@
     };
 
     host.querySelector('#ie-pcsv-btn').onclick = () => host.querySelector('#ie-pcsv-input').click();
-    host.querySelector('#ie-pcsv-input').onchange = (e) => {
+    host.querySelector('#ie-pcsv-input').onchange = async (e) => {
       const file = e.target.files && e.target.files[0];
       e.target.value = '';
       if (!file) return;
-      const reader = new FileReader();
-      reader.onload = (ev) => {
-        const rows = parseCSV(ev.target.result);
-        if (rows.length < 2) { toast('CSV file has no data rows'); return; }
+      try {
+        const parsed = await readSpreadsheetFile(file);
+        const rows = parsed.rows || [];
+        if (rows.length < 2) { toast('File has no data rows'); return; }
         const hIdx = findHeaderRowIndex(rows);
         const headers = rows[hIdx];
         const map = autoMapColumns(headers);
@@ -2339,8 +2423,9 @@
           openingBalance: 0
         }));
         stageContacts(list);
-      };
-      reader.readAsText(file);
+      } catch (err) {
+        toast((err && err.message) ? err.message : 'Could not read Excel/CSV file');
+      }
     };
 
     if (pendingContacts.length) {
@@ -2382,7 +2467,14 @@
   function renderVyaparTab(host) {
     let previewHtml = '';
     if (vyaparState) {
-      const pv = buildVyaparPreview(vyaparState.dataRows, vyaparState.colMap, vyaparState.unpaidOnly, vyaparState.skipNonSale);
+      const pv = buildVyaparPreview(
+        vyaparState.dataRows,
+        vyaparState.colMap,
+        vyaparState.unpaidOnly,
+        vyaparState.skipNonSale,
+        vyaparState.stripPrefixes,
+        vyaparState.prefixInput
+      );
       const colOpts = ['<option value="">— Ignore —</option>']
         .concat(vyaparState.headers.map((h, i) => `<option value="${i}">${esc(h || ('Col ' + (i + 1)))}</option>`));
       const mapSelect = (field, label) => {
@@ -2396,10 +2488,20 @@
           </div>`;
       };
 
+      const sheetSelectorHtml = (vyaparState.isExcel && Array.isArray(vyaparState.sheetNames) && vyaparState.sheetNames.length > 1)
+        ? `<div style="margin-bottom:8px;">
+             <label style="display:block;font-size:10.5px;font-weight:700;color:#475569;margin-bottom:3px;">Excel Sheet</label>
+             <select id="ie-v-sheet" class="ie-input" style="height:36px;">
+               ${vyaparState.sheetNames.map(sn => `<option value="${esc(sn)}" ${sn === vyaparState.activeSheet ? 'selected' : ''}>${esc(sn)} (${(vyaparState.sheets[sn] || []).length} rows)</option>`).join('')}
+             </select>
+           </div>`
+        : '';
+
       const sampleRows = pv.bills.slice(0, 8);
       previewHtml = `
         <div class="ie-card">
           <h4>Preview: ${esc(vyaparState.fileName)}</h4>
+          ${sheetSelectorHtml}
           <div class="ie-kpis">
             <div class="ie-kpi"><small>Bills to Import</small><strong>${pv.bills.length}</strong></div>
             <div class="ie-kpi"><small>New Customers</small><strong>${pv.newPartiesCount}</strong></div>
@@ -2408,8 +2510,18 @@
           <div class="ie-muted" style="margin-bottom:8px;">
             Duplicates skipped: <strong>${pv.dupCount}</strong> •
             Paid skipped: <strong>${pv.skippedPaidCount}</strong>${pv.skippedCancelledCount ? ` • Cancelled skipped: <strong>${pv.skippedCancelledCount}</strong>` : ''}
+            ${pv.strippedPrefixBills > 0 ? `<br><span style="color:#15803D;font-weight:700;">✓ Prefixes auto-stripped on ${pv.strippedPrefixBills} bill(s) before creating parties</span>` : ''}
             ${pv.maxTok > 0 ? `<br>Highest token captured: <strong>${pv.maxTok}</strong> → next bill auto-starts at <strong>${pv.maxTok + 1}</strong>` : ''}
           </div>
+          <div class="ie-toggle-row">
+            <span>Auto-strip prefixes before import</span>
+            <input type="checkbox" id="ie-v-strip-px" ${vyaparState.stripPrefixes ? 'checked' : ''} style="width:18px;height:18px;accent-color:#0097A7;" />
+          </div>
+          ${vyaparState.stripPrefixes ? `
+            <div style="margin-bottom:8px;">
+              <input type="text" id="ie-v-px-inp" class="ie-input" data-caps="1" autocapitalize="characters" value="${esc(vyaparState.prefixInput)}" placeholder="AVMC, AVM C, AVM, ACM C, C, HDFC" style="height:36px;font-size:12px;" />
+              <div style="font-size:10px;color:#64748B;margin-top:3px;">Comma-separated prefixes omitted automatically before matching/creating parties.</div>
+            </div>` : ''}
           <div class="ie-toggle-row">
             <span>Only Unpaid / Partial bills (Due &gt; ₹0)</span>
             <input type="checkbox" id="ie-v-unpaid" ${vyaparState.unpaidOnly ? 'checked' : ''} style="width:18px;height:18px;accent-color:#0097A7;" />
@@ -2464,11 +2576,11 @@
 
     host.innerHTML = `
       <div class="ie-card">
-        <h4>Import Vyapar Unpaid Bills (CSV)</h4>
-        <p class="ie-muted">Export Sale Report or Item Details from Vyapar as CSV and upload here. Missing customers are auto-created (with Opening Balance = 0 so dues are never double-counted), unpaid bills stay permanent (<code>expireAt: null</code>), and the highest token number is auto-captured for next bills.</p>
-        <button type="button" class="ie-btn orange full" id="ie-v-upload-btn">Upload Vyapar CSV File</button>
+        <h4>Import Vyapar Bills (Excel .xlsx / .xls / CSV)</h4>
+        <p class="ie-muted">Export Sale Report or Item Details directly from Vyapar as <strong>Excel (.xlsx / .xls)</strong> or <strong>CSV</strong> and upload here. Prefixes like <code>AVMC / AVM C / AVM</code> are auto-stripped before creating parties, Opening Balance stays 0 so dues never double-count, and highest token is auto-captured.</p>
+        <button type="button" class="ie-btn orange full" id="ie-v-upload-btn">Upload Vyapar Excel / CSV</button>
         <button type="button" class="ie-btn full" id="ie-v-sample-btn">Download Sample CSV Template</button>
-        <input type="file" id="ie-v-file-input" class="ie-file-input" accept=".csv,text/csv,text/plain" />
+        <input type="file" id="ie-v-file-input" class="ie-file-input" accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv,text/plain" />
       </div>
       ${previewHtml}
     `;
@@ -2476,15 +2588,15 @@
     host.querySelector('#ie-v-upload-btn').onclick = () => host.querySelector('#ie-v-file-input').click();
     host.querySelector('#ie-v-sample-btn').onclick = downloadSampleVyaparCSV;
 
-    host.querySelector('#ie-v-file-input').onchange = (e) => {
+    host.querySelector('#ie-v-file-input').onchange = async (e) => {
       const file = e.target.files && e.target.files[0];
       e.target.value = '';
       if (!file) return;
-      const reader = new FileReader();
-      reader.onload = (ev) => {
-        const rows = parseCSV(ev.target.result);
+      try {
+        const parsed = await readSpreadsheetFile(file);
+        const rows = parsed.rows || [];
         if (rows.length < 2) {
-          toast('CSV has no data rows');
+          toast('File has no data rows');
           return;
         }
         const hIdx = findHeaderRowIndex(rows);
@@ -2492,18 +2604,53 @@
         const colMap = autoMapColumns(headers);
         vyaparState = {
           fileName: file.name,
+          isExcel: parsed.isExcel,
+          sheetNames: parsed.sheetNames,
+          activeSheet: parsed.activeSheet,
+          sheets: parsed.sheets,
           headers,
           dataRows: rows.slice(hIdx + 1),
           colMap,
           unpaidOnly: true,
-          skipNonSale: true
+          skipNonSale: true,
+          stripPrefixes: true,
+          prefixInput: DEFAULT_IMPORT_PREFIXES
         };
         renderVyaparTab(host);
-      };
-      reader.readAsText(file);
+      } catch (err) {
+        toast((err && err.message) ? err.message : 'Could not read Excel/CSV file');
+      }
     };
 
     if (vyaparState) {
+      const shSel = host.querySelector('#ie-v-sheet');
+      if (shSel) {
+        shSel.onchange = () => {
+          const nextSh = shSel.value;
+          const rows = (vyaparState.sheets && vyaparState.sheets[nextSh]) || [];
+          if (rows.length < 2) { toast('Selected sheet has no data rows'); return; }
+          const hIdx = findHeaderRowIndex(rows);
+          vyaparState.activeSheet = nextSh;
+          vyaparState.headers = rows[hIdx];
+          vyaparState.dataRows = rows.slice(hIdx + 1);
+          vyaparState.colMap = autoMapColumns(vyaparState.headers);
+          renderVyaparTab(host);
+        };
+      }
+      const stripChk = host.querySelector('#ie-v-strip-px');
+      if (stripChk) {
+        stripChk.onchange = (e) => {
+          vyaparState.stripPrefixes = Boolean(e.target.checked);
+          renderVyaparTab(host);
+        };
+      }
+      const pxInp = host.querySelector('#ie-v-px-inp');
+      if (pxInp) {
+        pxInp.onchange = () => {
+          vyaparState.prefixInput = caps(pxInp.value);
+          renderVyaparTab(host);
+        };
+      }
       host.querySelector('#ie-v-unpaid').onchange = (e) => {
         vyaparState.unpaidOnly = Boolean(e.target.checked);
         renderVyaparTab(host);
@@ -2525,18 +2672,28 @@
       };
       host.querySelector('#ie-v-import').onclick = async () => {
         if (!AppDB.requireOnline()) return;
-        const pv = buildVyaparPreview(vyaparState.dataRows, vyaparState.colMap, vyaparState.unpaidOnly, vyaparState.skipNonSale);
+        if (pxInp) vyaparState.prefixInput = caps(pxInp.value);
+        const pv = buildVyaparPreview(
+          vyaparState.dataRows,
+          vyaparState.colMap,
+          vyaparState.unpaidOnly,
+          vyaparState.skipNonSale,
+          vyaparState.stripPrefixes,
+          vyaparState.prefixInput
+        );
         if (!pv.bills.length) return;
-        if (!confirm(`Import ${pv.bills.length} bill(s) (${fmtRs(pv.totalUnpaidSum)} unpaid) and auto-create ${pv.newPartiesCount} new customer(s)?`)) return;
+        if (!confirm(`Import ${pv.bills.length} bill(s) (${fmtRs(pv.totalUnpaidSum)} unpaid) and auto-create ${pv.newPartiesCount} clean customer(s)?`)) return;
 
         const btn = host.querySelector('#ie-v-import');
         const prog = host.querySelector('#ie-v-progress');
         btn.disabled = true; btn.textContent = 'Importing...';
 
         try {
-          const workingParties = window.AppParties.slice();
+          const workingParties = (state.partiesLoaded ? state.latestParties : window.AppParties || []).slice();
           const ops = [];
           const partyByKey = new Map();
+          const createdPartiesLocal = [];
+          const createdTxnsLocal = [];
 
           const baseImportMs = Date.now() - (pv.bills.length * 1000);
           pv.bills.forEach((b, bIdx) => {
@@ -2569,49 +2726,59 @@
                 };
                 ops.push({ ref: pRef, data: pData });
                 partyByKey.set(cacheKey, partyId);
-                workingParties.push({ id: partyId, ...pData });
+                const localP = { id: partyId, ...pData, createdAt: seqTs, updatedAt: seqTs };
+                workingParties.push(localP);
+                createdPartiesLocal.push(localP);
               }
             }
 
             const tRef = AppDB.collections.txns.doc();
-            ops.push({
-              ref: tRef,
-              data: {
-                type: 'SALE',
-                tokenNo: b.tokenNo,
-                outlet: b.outlet || 'AVM 1',
-                date: b.date,
-                partyId,
-                partyName: b.partyName,
-                partyPhone: b.phone,
-                items: b.items,
-                subtotal: b.subtotal,
-                discount: b.discount || 0,
-                total: b.total,
-                paid: b.paid,
-                balance: b.balance,
-                paymentMode: b.paymentMode,
-                status: b.status,
-                serviceStatus: b.status === 'PAID' ? 'READY' : 'PROCESSING',
-                note: b.note,
-                source: 'VYAPAR',
-                expireAt: safeExpireAt(b.total, b.paid, b.status),
-                createdBy: 'Owner',
-                localCreatedMs: seqMs,
-                createdAt: seqTs,
-                updatedAt: AppDB.serverTimestamp()
-              }
-            });
+            const tData = {
+              type: 'SALE',
+              tokenNo: b.tokenNo,
+              outlet: b.outlet || 'AVM 1',
+              date: b.date,
+              partyId,
+              partyName: b.partyName,
+              partyPhone: b.phone,
+              items: b.items,
+              subtotal: b.subtotal,
+              discount: b.discount || 0,
+              total: b.total,
+              paid: b.paid,
+              balance: b.balance,
+              paymentMode: b.paymentMode,
+              status: b.status,
+              serviceStatus: b.status === 'PAID' ? 'READY' : 'PROCESSING',
+              note: b.note,
+              source: 'VYAPAR',
+              expireAt: safeExpireAt(b.total, b.paid, b.status),
+              createdBy: 'Owner',
+              localCreatedMs: seqMs,
+              createdAt: seqTs,
+              updatedAt: AppDB.serverTimestamp()
+            };
+            ops.push({ ref: tRef, data: tData });
+            createdTxnsLocal.push({ id: tRef.id, ...tData, updatedAt: seqTs });
           });
 
           let written = 0;
-          for (let i = 0; i < ops.length; i += 350) {
-            const chunk = ops.slice(i, i + 350);
+          for (let i = 0; i < ops.length; i += 150) {
+            const chunk = ops.slice(i, i + 150);
             const batch = AppDB.db.batch();
             chunk.forEach(op => batch.set(op.ref, op.data));
             await batch.commit();
             written += chunk.length;
             if (prog) prog.textContent = `Saving ${written} / ${ops.length} records...`;
+            await new Promise(r => setTimeout(r, 15));
+          }
+
+          // Update local caches in one bulk call so UI reflects new data immediately
+          if (createdPartiesLocal.length && AppDB.partiesSync && typeof AppDB.partiesSync.bulkUpdateLocal === 'function') {
+            AppDB.partiesSync.bulkUpdateLocal(createdPartiesLocal, []);
+          }
+          if (createdTxnsLocal.length && AppDB.txnsSync && typeof AppDB.txnsSync.bulkUpdateLocal === 'function') {
+            AppDB.txnsSync.bulkUpdateLocal(createdTxnsLocal, []);
           }
 
           // Auto-capture highest numeric token number (both shared & per-outlet) so next POS bill increments +1
@@ -2649,9 +2816,11 @@
           vyaparState = null;
           renderVyaparTab(host);
         } catch (err) {
+          console.error('[VyaparImport] failed:', err);
           btn.disabled = false; btn.textContent = `Import ${pv.bills.length} Bills`;
-          if (prog) prog.textContent = '';
-          toast('Vyapar import failed — check CSV format');
+          const reason = (err && (err.code || err.message)) ? String(err.code || err.message).slice(0, 80) : 'check file format';
+          if (prog) prog.textContent = `Error: ${reason}`;
+          toast(`Vyapar import failed: ${reason}`);
         }
       };
     }
@@ -2724,11 +2893,11 @@
 
     host.innerHTML = `
       <div class="ie-card">
-        <h4>Bulk Import Items / Rate List (CSV)</h4>
-        <p class="ie-muted">Upload your Vyapar Item List or Excel-exported CSV. All item names, categories &amp; codes are auto-saved in <strong>ALL CAPS</strong>.</p>
-        <button type="button" class="ie-btn orange full" id="ie-it-upload-btn">Upload Items CSV File</button>
+        <h4>Bulk Import Items / Rate List (Excel / CSV)</h4>
+        <p class="ie-muted">Upload your Vyapar Item List directly as <strong>Excel (.xlsx / .xls)</strong> or <strong>CSV</strong>. All item names, categories &amp; codes are auto-saved in <strong>ALL CAPS</strong>.</p>
+        <button type="button" class="ie-btn orange full" id="ie-it-upload-btn">Upload Items Excel / CSV</button>
         <button type="button" class="ie-btn full" id="ie-it-sample-btn">Download Sample Items CSV</button>
-        <input type="file" id="ie-it-file-input" class="ie-file-input" accept=".csv,text/csv,text/plain" />
+        <input type="file" id="ie-it-file-input" class="ie-file-input" accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv,text/plain" />
       </div>
       ${previewHtml}
     `;
@@ -2736,14 +2905,14 @@
     host.querySelector('#ie-it-upload-btn').onclick = () => host.querySelector('#ie-it-file-input').click();
     host.querySelector('#ie-it-sample-btn').onclick = downloadSampleItemsCSV;
 
-    host.querySelector('#ie-it-file-input').onchange = (e) => {
+    host.querySelector('#ie-it-file-input').onchange = async (e) => {
       const file = e.target.files && e.target.files[0];
       e.target.value = '';
       if (!file) return;
-      const reader = new FileReader();
-      reader.onload = (ev) => {
-        const rows = parseCSV(ev.target.result);
-        if (rows.length < 2) { toast('CSV has no data rows'); return; }
+      try {
+        const parsed = await readSpreadsheetFile(file);
+        const rows = parsed.rows || [];
+        if (rows.length < 2) { toast('File has no data rows'); return; }
         const hIdx = findHeaderRowIndex(rows);
         const headers = rows[hIdx];
         const colMap = autoMapItemColumns(headers);
@@ -2755,8 +2924,9 @@
           updateExisting: false
         };
         renderItemsTab(host);
-      };
-      reader.readAsText(file);
+      } catch (err) {
+        toast((err && err.message) ? err.message : 'Could not read Excel/CSV file');
+      }
     };
 
     if (itemsCsvState) {
@@ -3449,6 +3619,93 @@
     }
   }
 
+  const wipeState = {
+    confirmed: false,
+    running: false
+  };
+
+  async function executeClearPartiesAndTxns(progEl) {
+    if (!AppDB.requireOnline()) return false;
+    if (!isOwner()) { toast('Owner access only'); return false; }
+
+    const ok1 = confirm(
+      'CLEAR ALL PARTIES & TRANSACTIONS?\n\n' +
+      '• ALL customers (billing_parties) will be deleted.\n' +
+      '• ALL bills & payments (billing_txns) will be deleted.\n\n' +
+      'KEPT SAFE: Items / Rate List, Branding / QR / Signature, Outlets, DC Lots & Settings.\n\n' +
+      'Make sure the app is CLOSED on all other devices before proceeding.'
+    );
+    if (!ok1) return false;
+    const typed = prompt('Type CLEAR to permanently delete all Parties & Transactions:');
+    if (caps(String(typed || '').trim()) !== 'CLEAR') {
+      toast('Cancelled — nothing deleted');
+      return false;
+    }
+
+    wipeState.running = true;
+    try {
+      if (progEl) progEl.textContent = 'Reading Parties & Transactions list from cloud...';
+      const [ptSnap, txSnap] = await Promise.all([
+        AppDB.collections.parties.get(),
+        AppDB.collections.txns.get()
+      ]);
+
+      const ptIds = ptSnap.docs.map(d => d.id);
+      const txIds = txSnap.docs.map(d => d.id);
+      const refs = [
+        ...txSnap.docs.map(d => d.ref),
+        ...ptSnap.docs.map(d => d.ref)
+      ];
+
+      if (!refs.length) {
+        if (progEl) progEl.textContent = 'Already empty — 0 parties and 0 transactions.';
+        toast('Already empty');
+        return true;
+      }
+
+      let done = 0;
+      for (let i = 0; i < refs.length; i += 150) {
+        const chunk = refs.slice(i, i + 150);
+        const batch = AppDB.db.batch();
+        chunk.forEach(ref => batch.delete(ref));
+        await batch.commit();
+        done += chunk.length;
+        if (progEl) progEl.textContent = `Deleting ${done} / ${refs.length} records...`;
+        await new Promise(r => setTimeout(r, 15));
+      }
+
+      // Clear local IndexedDB & memory caches immediately
+      if (AppDB.partiesSync && typeof AppDB.partiesSync.bulkUpdateLocal === 'function') {
+        AppDB.partiesSync.bulkUpdateLocal([], ptIds);
+      } else if (AppDB.partiesSync) {
+        ptIds.forEach(id => AppDB.partiesSync.removeLocal(id));
+      } else {
+        window.AppParties = [];
+      }
+
+      if (AppDB.txnsSync && typeof AppDB.txnsSync.bulkUpdateLocal === 'function') {
+        AppDB.txnsSync.bulkUpdateLocal([], txIds);
+      } else if (AppDB.txnsSync) {
+        txIds.forEach(id => AppDB.txnsSync.removeLocal(id));
+      } else {
+        window.AppTxns = [];
+      }
+
+      wipeState.confirmed = false;
+      if (progEl) progEl.textContent = `Cleared ${ptIds.length} parties & ${txIds.length} transactions! Ready for fresh import.`;
+      toast(`Cleared ${ptIds.length} parties & ${txIds.length} transactions`);
+      return true;
+    } catch (err) {
+      console.error('[ClearPartiesTxns] failed:', err);
+      const reason = (err && (err.code || err.message)) ? String(err.code || err.message).slice(0, 80) : 'unknown error';
+      if (progEl) progEl.textContent = `Error: ${reason}`;
+      toast(`Clear failed: ${reason}`);
+      return false;
+    } finally {
+      wipeState.running = false;
+    }
+  }
+
   function renderBackupTab(host) {
     const showCustomDates = bkState.preset === 'CUSTOM';
     host.innerHTML = `
@@ -3555,6 +3812,21 @@
         <button type="button" class="ie-btn navy full" id="ie-exp-txns">Export Transactions CSV (${window.AppTxns.length})</button>
         <button type="button" class="ie-btn full" id="ie-exp-items">Export Items CSV (${window.AppItems.length})</button>
       </div>
+
+      ${isOwner() ? `
+      <div class="ie-card" style="border-color:#FDA4AF;background:#FFF5F6;">
+        <h4 style="color:#BE123C;">Reset Parties &amp; Transactions Only</h4>
+        <p class="ie-muted" style="color:#881337;">Clears <strong>all Parties (${window.AppParties.length})</strong> and <strong>all Transactions (${window.AppTxns.length})</strong> in one go for a fresh Vyapar re-import.</p>
+        <div class="ie-cl-safe" style="margin-top:0;">
+          <strong>Kept 100% Safe:</strong> Items / Rate List (${window.AppItems.length}) • Branding / Logo / QR / Signature • Outlets • Settings • DC Lots.
+        </div>
+        <label class="ie-cl-chk" style="margin-top:4px;margin-bottom:8px;">
+          <input type="checkbox" id="ie-wipe-chk" ${wipeState.confirmed ? 'checked' : ''} style="width:17px;height:17px;accent-color:#BE123C;" />
+          <span>App is closed on other phones &amp; I want to clear Parties + Txns</span>
+        </label>
+        <button type="button" class="ie-btn danger full" id="ie-wipe-run" ${(wipeState.confirmed && !wipeState.running) ? '' : 'disabled'}>Clear Parties &amp; Transactions</button>
+        <div class="ie-progress" id="ie-wipe-progress" style="color:#BE123C;"></div>
+      </div>` : ''}
     `;
 
     const progEl = host.querySelector('#ie-bk-progress');
@@ -3644,6 +3916,27 @@
     host.querySelector('#ie-exp-parties').onclick = exportPartiesCSV;
     host.querySelector('#ie-exp-txns').onclick = exportTxnsCSV;
     host.querySelector('#ie-exp-items').onclick = exportItemsCSV;
+
+    const wipeChk = host.querySelector('#ie-wipe-chk');
+    const wipeBtn = host.querySelector('#ie-wipe-run');
+    const wipeProg = host.querySelector('#ie-wipe-progress');
+    if (wipeChk && wipeBtn) {
+      wipeChk.onchange = (e) => {
+        wipeState.confirmed = Boolean(e.target.checked);
+        wipeBtn.disabled = !wipeState.confirmed || wipeState.running;
+      };
+      wipeBtn.onclick = async () => {
+        if (!wipeState.confirmed || wipeState.running) return;
+        wipeBtn.disabled = true;
+        wipeBtn.textContent = 'Clearing...';
+        const ok = await executeClearPartiesAndTxns(wipeProg);
+        if (ok) renderBackupTab(host);
+        else {
+          wipeBtn.disabled = !wipeState.confirmed;
+          wipeBtn.textContent = 'Clear Parties & Transactions';
+        }
+      };
+    }
   }
 
   // --- Owner-only entry buttons injected cleanly across Home, Parties & Menu ---

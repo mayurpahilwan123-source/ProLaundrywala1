@@ -78,6 +78,130 @@
   function stripAvmPrefix(name) {
     return caps(String(name || '').trim().replace(/^AVM(?:[\s._-]+C)?[\s._-]+/i, '')).replace(/\s+/g, ' ').trim();
   }
+
+  // --- Custom Prefix Stripper + Exact-Name Auto-Club Helpers ---
+  const pxState = {
+    rawInput: 'AVM, AVM C, ACM C, C, HDFC',
+    preview: null,   // { prefixes, clubGroups, renameOnly, totalAffected }
+    subTab: 'CLUB'   // 'CLUB' | 'RENAME'
+  };
+
+  function escapeRegex(s) {
+    return String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+  function parsePrefixList(raw) {
+    const parts = String(raw || '')
+      .split(/[,\n]+/)
+      .map(x => caps(x).replace(/\s+/g, ' ').trim())
+      .filter(Boolean);
+    // Longest first so "AVM C" or "ACM C" matches before "AVM" or "C"
+    return Array.from(new Set(parts)).sort((a, b) => b.length - a.length);
+  }
+  function stripCustomPrefixes(name, prefixes) {
+    let cur = caps(String(name || '')).replace(/\s+/g, ' ').trim();
+    if (!cur || !prefixes || !prefixes.length) return cur;
+    let changed = true;
+    let guard = 0;
+    while (changed && guard < 5) {
+      changed = false;
+      guard++;
+      for (const px of prefixes) {
+        const pxPat = px.split(' ').map(escapeRegex).join('[\\s._-]+');
+        const re = new RegExp('^' + pxPat + '[\\s._-]+(.+)$', 'i');
+        const m = cur.match(re);
+        if (m && m[1] && m[1].trim()) {
+          cur = m[1].replace(/\s+/g, ' ').trim();
+          changed = true;
+          break;
+        }
+      }
+    }
+    return cur;
+  }
+
+  function buildCustomPrefixPreview(rawInput) {
+    const prefixes = parsePrefixList(rawInput);
+    const parties = (state.partiesLoaded ? state.latestParties : window.AppParties || []).slice();
+    const txns = window.AppTxns || [];
+
+    // Precompute bill counts & due per partyId (0 Firestore reads)
+    const billCountMap = new Map();
+    txns.forEach(t => {
+      if (!t || !t.partyId) return;
+      billCountMap.set(t.partyId, (billCountMap.get(t.partyId) || 0) + 1);
+    });
+
+    // Map each party to its cleaned name
+    const enriched = parties.map(p => {
+      const origName = caps(p.name || '').replace(/\s+/g, ' ').trim();
+      const cleanedName = stripCustomPrefixes(origName, prefixes);
+      const changed = Boolean(cleanedName && cleanedName !== origName);
+      const phone10 = normPhoneKey(p.phone);
+      const bills = billCountMap.get(p.id) || 0;
+      const due = typeof window.getPartyBalance === 'function' ? round2(window.getPartyBalance(p.id)) : round2(p.openingBalance || 0);
+      return { party: p, origName, cleanedName, changed, phone10, bills, due };
+    });
+
+    // Group by EXACT cleaned name (e.g. "ANIKET TAPKIR" != "ANIKET TAPKIR 2")
+    const byExactName = new Map();
+    enriched.forEach(item => {
+      if (!item.cleanedName) return;
+      let arr = byExactName.get(item.cleanedName);
+      if (!arr) { arr = []; byExactName.set(item.cleanedName, arr); }
+      arr.push(item);
+    });
+
+    const clubGroups = [];
+    const groupedPartyIds = new Set();
+
+    byExactName.forEach((items, cleanName) => {
+      if (items.length < 2) return;
+      // Only auto-club if at least one member actually had a stripped prefix (or exact duplicate)
+      const anyChanged = items.some(x => x.changed);
+      if (!anyChanged) return;
+
+      // Split into phone-compatible sub-groups: NEVER club two parties with DIFFERENT 10-digit phones!
+      const subGroups = [];
+      items.forEach(item => {
+        let placed = false;
+        for (const sg of subGroups) {
+          const sgPhones = new Set(sg.map(x => x.phone10).filter(Boolean));
+          if (!item.phone10 || sgPhones.size === 0 || (sgPhones.size === 1 && sgPhones.has(item.phone10))) {
+            sg.push(item);
+            placed = true;
+            break;
+          }
+        }
+        if (!placed) subGroups.push([item]);
+      });
+
+      subGroups.forEach(sg => {
+        if (sg.length < 2) return;
+        // Require at least one member in this phone-compatible subgroup to have a prefix stripped
+        if (!sg.some(x => x.changed)) return;
+        // Sort so primary is the one with most bills, then one with phone
+        sg.sort((a, b) => (b.bills - a.bills) || ((b.phone10 ? 1 : 0) - (a.phone10 ? 1 : 0)));
+        sg.forEach(x => groupedPartyIds.add(x.party.id));
+        clubGroups.push({
+          key: sg.map(x => x.party.id).sort().join('|'),
+          cleanName,
+          checked: true,
+          members: sg
+        });
+      });
+    });
+
+    const renameOnly = enriched.filter(item => item.changed && !groupedPartyIds.has(item.party.id));
+    clubGroups.sort((a, b) => b.members.length - a.members.length || a.cleanName.localeCompare(b.cleanName));
+    renameOnly.sort((a, b) => a.cleanedName.localeCompare(b.cleanedName));
+
+    return {
+      prefixes,
+      clubGroups,
+      renameOnly,
+      totalAffected: renameOnly.length + clubGroups.reduce((s, g) => s + g.members.length, 0)
+    };
+  }
   function safeDocIdPart(id) {
     return String(id || '').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 90);
   }
@@ -463,6 +587,38 @@
       .ie-home-sync-btn.is-spinning svg {
         animation: ie-spin 0.85s linear infinite;
       }
+      .ie-px-chips { display: flex; flex-wrap: wrap; gap: 5px; margin: 6px 0 8px; }
+      .ie-px-chip {
+        border: 1px solid #CBD5E1; background: #F8FCFD; color: #062C54;
+        border-radius: 999px; padding: 3px 9px; font-family: inherit;
+        font-size: 10.5px; font-weight: 700; cursor: pointer;
+      }
+      .ie-px-chip:active { background: #E0F7FA; border-color: #0097A7; }
+      .ie-px-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 10px 0 8px; }
+      .ie-px-tab {
+        height: 34px; border-radius: 9px; border: 1.5px solid #DCECEF;
+        background: #F8FCFD; color: #062C54; font-family: inherit;
+        font-size: 11.5px; font-weight: 700; cursor: pointer;
+      }
+      .ie-px-tab.active { background: #062C54; border-color: #062C54; color: #FFFFFF; }
+      .ie-px-grp {
+        border: 1.5px solid #DCECEF; border-radius: 11px; padding: 9px 10px;
+        margin-bottom: 8px; background: #FFFFFF;
+      }
+      .ie-px-grp.is-off { opacity: 0.5; background: #F8FAFC; }
+      .ie-px-grp-head {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        margin-bottom: 6px; cursor: pointer;
+      }
+      .ie-px-grp-title {
+        display: flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 700; color: #062C54;
+        min-width: 0;
+      }
+      .ie-px-grp-row {
+        display: flex; justify-content: space-between; align-items: center; gap: 8px;
+        padding: 4px 0; border-top: 1px dashed #E6EEF5; font-size: 11.5px;
+      }
+      .ie-px-scroll { max-height: 280px; overflow-y: auto; }
     `;
     document.head.appendChild(st);
   }
@@ -1733,13 +1889,18 @@
       </div>
 
       <div class="ie-card">
-        <h4>Clean "AVM" / "AVM C" Prefix from Existing Data</h4>
-        <p class="ie-muted">Removes leading <strong>AVM</strong> or <strong>AVM C</strong> from all existing customers and bills (e.g. <code>AVM C SHUBHAM MO</code> → <code>SHUBHAM MO</code>).</p>
-        <div class="ie-kpis" style="grid-template-columns:1fr 1fr;">
-          <div class="ie-kpi"><small>Customers with AVM</small><strong>${(window.AppParties || []).filter(p => hasAvmPrefix(p.name)).length}</strong></div>
-          <div class="ie-kpi"><small>Loaded Bills with AVM</small><strong>${(window.AppTxns || []).filter(t => hasAvmPrefix(t.partyName)).length}</strong></div>
+        <h4>Strip Custom Prefix &amp; Auto-Club Exact Matches</h4>
+        <p class="ie-muted">Type any leading prefix words (comma-separated) to strip from existing parties &amp; bills. Parties with the <strong>exact same name</strong> after stripping get queued for confirmation (different phones &amp; names like <code>ANIKET TAPKIR 2</code> are kept separate).</p>
+        <input type="text" id="ie-px-input" class="ie-input" data-caps="1" autocapitalize="characters" value="${esc(pxState.rawInput)}" placeholder="E.G. AVM, AVM C, ACM C, C, HDFC" />
+        <div class="ie-px-chips" id="ie-px-quick">
+          <button type="button" class="ie-px-chip" data-addpx="AVM">+ AVM</button>
+          <button type="button" class="ie-px-chip" data-addpx="AVM C">+ AVM C</button>
+          <button type="button" class="ie-px-chip" data-addpx="ACM C">+ ACM C</button>
+          <button type="button" class="ie-px-chip" data-addpx="C">+ C</button>
+          <button type="button" class="ie-px-chip" data-addpx="HDFC">+ HDFC</button>
         </div>
-        <button type="button" class="ie-btn navy full" id="ie-clean-avm-btn">Remove AVM / AVM C Prefix Now</button>
+        <button type="button" class="ie-btn navy full" id="ie-px-scan-btn">Scan &amp; Preview Changes</button>
+        <div id="ie-px-preview-wrap"></div>
         <div class="ie-progress" id="ie-avm-progress"></div>
       </div>
 
@@ -1814,52 +1975,192 @@
       if (lastRawContacts.length) stageContacts(lastRawContacts, false);
     };
 
-    const cleanAvmBtn = host.querySelector('#ie-clean-avm-btn');
-    if (cleanAvmBtn) {
-      cleanAvmBtn.onclick = async () => {
+    const pxInp = host.querySelector('#ie-px-input');
+    const pxQuick = host.querySelector('#ie-px-quick');
+    const pxScanBtn = host.querySelector('#ie-px-scan-btn');
+    const pxPrevWrap = host.querySelector('#ie-px-preview-wrap');
+    const pxProg = host.querySelector('#ie-avm-progress');
+
+    if (pxInp) {
+      pxInp.oninput = () => { pxState.rawInput = pxInp.value.toUpperCase(); };
+    }
+    if (pxQuick) {
+      pxQuick.onclick = (e) => {
+        const b = e.target.closest('[data-addpx]');
+        if (!b || !pxInp) return;
+        const word = b.dataset.addpx;
+        const cur = parsePrefixList(pxInp.value);
+        if (!cur.includes(word)) {
+          const next = (pxInp.value.trim() ? pxInp.value.trim().replace(/,+$/, '') + ', ' : '') + word;
+          pxInp.value = next;
+          pxState.rawInput = next.toUpperCase();
+        }
+      };
+    }
+
+    function renderPxPreview() {
+      if (!pxPrevWrap) return;
+      const pv = pxState.preview;
+      if (!pv) { pxPrevWrap.innerHTML = ''; return; }
+      const clubChecked = pv.clubGroups.filter(g => g.checked);
+
+      if (!pv.clubGroups.length && !pv.renameOnly.length) {
+        pxPrevWrap.innerHTML = `<div class="ie-muted" style="margin-top:10px;text-align:center;color:#15803D;font-weight:700;">No matching prefixes found for: ${esc(pv.prefixes.join(', ') || '—')}</div>`;
+        return;
+      }
+
+      const tabsHtml = `
+        <div class="ie-px-tabs" id="ie-px-tabs">
+          <button type="button" class="ie-px-tab ${pxState.subTab === 'CLUB' ? 'active' : ''}" data-pxt="CLUB">Auto-Club (${pv.clubGroups.length})</button>
+          <button type="button" class="ie-px-tab ${pxState.subTab === 'RENAME' ? 'active' : ''}" data-pxt="RENAME">Rename Only (${pv.renameOnly.length})</button>
+        </div>`;
+
+      let listHtml = '';
+      if (pxState.subTab === 'CLUB') {
+        listHtml = pv.clubGroups.length
+          ? `<div class="ie-px-scroll">${pv.clubGroups.map((g, gi) => `
+              <div class="ie-px-grp ${g.checked ? '' : 'is-off'}">
+                <div class="ie-px-grp-head" data-px-gtog="${gi}">
+                  <div class="ie-px-grp-title">
+                    <input type="checkbox" ${g.checked ? 'checked' : ''} style="width:17px;height:17px;accent-color:#062C54;pointer-events:none;flex-shrink:0;" />
+                    <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">→ ${esc(g.cleanName)}</span>
+                  </div>
+                  <span class="ie-tag new">${g.members.length} parties</span>
+                </div>
+                ${g.members.map(m => `
+                  <div class="ie-px-grp-row">
+                    <div style="min-width:0;flex:1;">
+                      <div style="font-weight:700;color:#062C54;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(m.origName)}</div>
+                      <div style="font-size:10.5px;color:#64748B;">${esc(m.party.phone || 'No phone')} • <strong>${m.bills} bill${m.bills === 1 ? '' : 's'}</strong></div>
+                    </div>
+                    ${m.due > 0.01 ? `<span style="font-size:11px;font-weight:700;color:#BE123C;white-space:nowrap;">Due ${fmtRs(m.due)}</span>` : '<span style="font-size:10.5px;color:#15803D;font-weight:600;">₹0</span>'}
+                  </div>
+                `).join('')}
+              </div>`).join('')}</div>`
+          : `<div class="ie-muted" style="text-align:center;padding:12px 4px;">No exact-name duplicates to auto-club.</div>`;
+      } else {
+        listHtml = pv.renameOnly.length
+          ? `<div class="ie-check-list">${pv.renameOnly.map(m => `
+              <div class="ie-check-row" style="grid-template-columns:1fr auto;cursor:default;">
+                <div style="min-width:0;">
+                  <div class="ie-check-name">${esc(m.origName)} → <span style="color:#0097A7;">${esc(m.cleanedName)}</span></div>
+                  <div class="ie-check-sub">${esc(m.party.phone || 'No phone')} • ${m.bills} bill${m.bills === 1 ? '' : 's'}</div>
+                </div>
+                <span class="ie-tag new">RENAME</span>
+              </div>`).join('')}</div>`
+          : `<div class="ie-muted" style="text-align:center;padding:12px 4px;">No standalone renames.</div>`;
+      }
+
+      const totalActions = clubChecked.length + pv.renameOnly.length;
+      pxPrevWrap.innerHTML = `
+        ${tabsHtml}
+        ${listHtml}
+        <div class="ie-btn-row" style="margin-top:10px;">
+          <button type="button" class="ie-btn" id="ie-px-clear">Cancel</button>
+          <button type="button" class="ie-btn orange" id="ie-px-apply" ${totalActions ? '' : 'disabled'}>Confirm (${clubChecked.length} Club, ${pv.renameOnly.length} Rename)</button>
+        </div>`;
+
+      pxPrevWrap.querySelector('#ie-px-tabs').onclick = (e) => {
+        const b = e.target.closest('.ie-px-tab');
+        if (!b) return;
+        pxState.subTab = b.dataset.pxt;
+        renderPxPreview();
+      };
+      pxPrevWrap.querySelectorAll('[data-px-gtog]').forEach(el => {
+        el.onclick = () => {
+          const g = pv.clubGroups[Number(el.dataset.pxGtog)];
+          if (g) { g.checked = !g.checked; renderPxPreview(); }
+        };
+      });
+      pxPrevWrap.querySelector('#ie-px-clear').onclick = () => {
+        pxState.preview = null;
+        renderPxPreview();
+      };
+      pxPrevWrap.querySelector('#ie-px-apply').onclick = async () => {
         if (!AppDB.requireOnline()) return;
-        const prog = host.querySelector('#ie-avm-progress');
-        cleanAvmBtn.disabled = true;
-        cleanAvmBtn.textContent = 'Scanning...';
+        const activeClubs = pv.clubGroups.filter(g => g.checked);
+        const renames = pv.renameOnly;
+        if (!activeClubs.length && !renames.length) return;
+        if (!confirm(`Confirm?\n• Auto-club ${activeClubs.length} exact-match group(s)\n• Rename ${renames.length} party/parties\n\nAll linked bills will update automatically.`)) return;
+
+        const applyBtn = pxPrevWrap.querySelector('#ie-px-apply');
+        applyBtn.disabled = true;
+        applyBtn.textContent = 'Applying...';
+
         try {
-          const [pSnap, tSnap] = await Promise.all([
-            AppDB.collections.parties.get(),
-            AppDB.collections.txns.get()
-          ]);
           const ops = [];
-          let pCnt = 0;
-          let tCnt = 0;
-          pSnap.docs.forEach(d => {
-            const nm = (d.data() && d.data().name) || '';
-            if (hasAvmPrefix(nm)) {
-              const cleaned = stripAvmPrefix(nm);
-              if (cleaned && cleaned !== caps(nm).trim()) {
-                ops.push({ ref: d.ref, data: { name: cleaned, updatedAt: AppDB.serverTimestamp() } });
-                pCnt++;
-              }
-            }
-          });
-          tSnap.docs.forEach(d => {
-            const nm = (d.data() && d.data().partyName) || '';
-            if (hasAvmPrefix(nm)) {
-              const cleaned = stripAvmPrefix(nm);
-              if (cleaned && cleaned !== caps(nm).trim()) {
-                ops.push({ ref: d.ref, data: { partyName: cleaned, updatedAt: AppDB.serverTimestamp() } });
-                tCnt++;
-              }
-            }
-          });
-          if (!ops.length) {
-            toast('No AVM / AVM C prefixes found!');
-            cleanAvmBtn.disabled = false;
-            cleanAvmBtn.textContent = 'Remove AVM / AVM C Prefix Now';
-            return;
+          const dupIdsToDelete = [];
+          const dupObjsForCustomerDb = [];
+          const updatedPrimaryParties = [];
+          const localTxnUpdates = [];
+
+          // 1. Rename-only parties + their bills
+          for (const item of renames) {
+            ops.push({
+              ref: AppDB.collections.parties.doc(item.party.id),
+              data: { name: item.cleanedName, updatedAt: AppDB.serverTimestamp() }
+            });
+            updatedPrimaryParties.push({ ...item.party, name: item.cleanedName });
+            const tSnap = await AppDB.collections.txns.where('partyId', '==', item.party.id).get();
+            tSnap.docs.forEach(d => {
+              ops.push({
+                ref: d.ref,
+                data: { partyName: item.cleanedName, updatedAt: AppDB.serverTimestamp() }
+              });
+              localTxnUpdates.push({ id: d.id, partyId: item.party.id, partyName: item.cleanedName });
+            });
           }
-          if (!confirm(`Remove "AVM" / "AVM C" prefix from ${pCnt} customer(s) and ${tCnt} bill(s)?`)) {
-            cleanAvmBtn.disabled = false;
-            cleanAvmBtn.textContent = 'Remove AVM / AVM C Prefix Now';
-            return;
+
+          // 2. Confirmed Auto-Club groups
+          for (const g of activeClubs) {
+            const primary = g.members[0].party;
+            const dups = g.members.slice(1).map(m => m.party);
+            const allMembers = g.members.map(m => m.party);
+
+            const mPhone = allMembers.map(p => String(p.phone || '').trim()).find(Boolean) || '';
+            const mAddr = Array.from(new Set(allMembers.map(p => caps(p.address || '').trim()).filter(Boolean)))[0] || '';
+            const mNotes = Array.from(new Set(allMembers.map(p => caps(p.notes || '').trim()).filter(Boolean))).join(' | ');
+            const mOpen = round2(allMembers.reduce((s, p) => s + Number(p.openingBalance || 0), 0));
+
+            ops.push({
+              ref: AppDB.collections.parties.doc(primary.id),
+              data: {
+                name: g.cleanName,
+                phone: mPhone,
+                address: mAddr,
+                openingBalance: mOpen,
+                notes: mNotes,
+                updatedAt: AppDB.serverTimestamp()
+              }
+            });
+            updatedPrimaryParties.push({ ...primary, name: g.cleanName, phone: mPhone, address: mAddr, openingBalance: mOpen, notes: mNotes });
+
+            const snaps = await Promise.all(allMembers.map(p => AppDB.collections.txns.where('partyId', '==', p.id).get()));
+            const seenTx = new Set();
+            snaps.forEach(sn => {
+              sn.docs.forEach(d => {
+                if (seenTx.has(d.id)) return;
+                seenTx.add(d.id);
+                ops.push({
+                  ref: d.ref,
+                  data: {
+                    partyId: primary.id,
+                    partyName: g.cleanName,
+                    partyPhone: mPhone,
+                    updatedAt: AppDB.serverTimestamp()
+                  }
+                });
+                localTxnUpdates.push({ id: d.id, partyId: primary.id, partyName: g.cleanName, partyPhone: mPhone });
+              });
+            });
+
+            dups.forEach(d => {
+              dupIdsToDelete.push(d.id);
+              dupObjsForCustomerDb.push(d);
+            });
           }
+
+          // Commit updates in chunks of 350
           let done = 0;
           for (let i = 0; i < ops.length; i += 350) {
             const chunk = ops.slice(i, i + 350);
@@ -1867,17 +2168,65 @@
             chunk.forEach(op => batch.update(op.ref, op.data));
             await batch.commit();
             done += chunk.length;
-            if (prog) prog.textContent = `Cleaned ${done} / ${ops.length}...`;
+            if (pxProg) pxProg.textContent = `Updating ${done} / ${ops.length}...`;
           }
-          toast(`Cleaned ${pCnt} customers & ${tCnt} bills!`);
+
+          // Delete duplicate party docs via wrapped .delete() so IndexedDB & other devices sync cleanly
+          if (dupIdsToDelete.length) {
+            if (pxProg) pxProg.textContent = `Removing ${dupIdsToDelete.length} merged duplicate(s)...`;
+            await Promise.all(dupIdsToDelete.map(did => AppDB.collections.parties.doc(did).delete()));
+          }
+
+          // Update local caches immediately
+          if (AppDB.partiesSync) {
+            dupIdsToDelete.forEach(did => AppDB.partiesSync.removeLocal(did));
+            updatedPrimaryParties.forEach(p => AppDB.partiesSync.upsertLocal(p));
+          }
+          if (localTxnUpdates.length) {
+            const updById = new Map(localTxnUpdates.map(u => [u.id, u]));
+            (window.AppTxns || []).slice().forEach(t => {
+              const u = updById.get(t.id);
+              if (u) {
+                const merged = { ...t, partyId: u.partyId, partyName: u.partyName, ...(u.partyPhone != null ? { partyPhone: u.partyPhone } : {}) };
+                if (AppDB.txnsSync) AppDB.txnsSync.upsertLocal(merged);
+                else Object.assign(t, merged);
+              }
+            });
+          }
+          if (window.AppCustomerDB) {
+            if (typeof AppCustomerDB.syncParty === 'function') {
+              updatedPrimaryParties.forEach(p => AppCustomerDB.syncParty(p));
+            }
+            if (typeof AppCustomerDB.deleteParty === 'function') {
+              dupObjsForCustomerDb.forEach(d => AppCustomerDB.deleteParty(d.id, d.proCustomerProfileId));
+            }
+          }
+
+          pxState.preview = null;
+          if (pxProg) pxProg.textContent = '';
+          toast(`Done! Clubbed ${activeClubs.length} group(s) & renamed ${renames.length} party/parties`);
           renderContactsTab(host);
         } catch {
-          toast('Cleanup failed — check connection');
-          cleanAvmBtn.disabled = false;
-          cleanAvmBtn.textContent = 'Remove AVM / AVM C Prefix Now';
+          applyBtn.disabled = false;
+          applyBtn.textContent = `Confirm (${activeClubs.length} Club, ${renames.length} Rename)`;
+          if (pxProg) pxProg.textContent = '';
+          toast('Failed — check internet connection');
         }
       };
     }
+
+    if (pxScanBtn) {
+      pxScanBtn.onclick = () => {
+        const raw = pxInp ? pxInp.value : pxState.rawInput;
+        pxState.rawInput = raw;
+        const prefixes = parsePrefixList(raw);
+        if (!prefixes.length) { toast('Type at least one prefix word (e.g. AVM, HDFC)'); return; }
+        pxState.preview = buildCustomPrefixPreview(raw);
+        pxState.subTab = pxState.preview.clubGroups.length > 0 ? 'CLUB' : 'RENAME';
+        renderPxPreview();
+      };
+    }
+    if (pxState.preview) renderPxPreview();
 
     const pickBtn = host.querySelector('#ie-pick-contacts');
     if (pickBtn && pickerSupported) {

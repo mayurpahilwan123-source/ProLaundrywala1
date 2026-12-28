@@ -1359,8 +1359,8 @@
       }
     });
 
-    // If total not found separately, fall back to amount
-    if (map.total == null && map.amount != null) map.total = map.amount;
+    // If total not found separately, only fall back to amount when this is NOT an item-details sheet
+    if (map.total == null && map.amount != null && map.itemName == null) map.total = map.amount;
     if (map.amount == null && map.total != null) map.amount = map.total;
     return map;
   }
@@ -1381,8 +1381,96 @@
     });
   }
 
-  // --- Group Excel/CSV rows into bills according to mapping (with optional pre-import prefix stripping) ---
-  function buildVyaparPreview(dataRows, colMap, unpaidOnly, skipNonSale, stripPrefixes = true, prefixRaw = DEFAULT_IMPORT_PREFIXES) {
+  function detectVyaparPairedSheets(parsed) {
+    if (!parsed || !parsed.isExcel || !Array.isArray(parsed.sheetNames) || parsed.sheetNames.length < 2) {
+      return { primarySheet: parsed ? parsed.activeSheet : '', pairedItemsSheet: '' };
+    }
+    let summarySheet = '';
+    let itemsSheet = '';
+    const sheetMeta = parsed.sheetNames.map(sn => {
+      const rows = (parsed.sheets && parsed.sheets[sn]) || [];
+      if (rows.length < 2) return { sn, rowsLen: rows.length, hasItems: false, hasTotals: false };
+      const hIdx = findHeaderRowIndex(rows);
+      const map = autoMapColumns(rows[hIdx] || []);
+      return {
+        sn,
+        rowsLen: rows.length,
+        hasItems: map.itemName != null,
+        hasTotals: (map.total != null || map.balance != null || map.paid != null)
+      };
+    });
+
+    // Prefer sheet named like "Sale Report" / "Sales" without itemName as summary
+    const sumCand = sheetMeta.find(m => m.rowsLen >= 2 && !m.hasItems && m.hasTotals && /sale|report|bill|txn/i.test(m.sn))
+      || sheetMeta.find(m => m.rowsLen >= 2 && !m.hasItems && m.hasTotals);
+    const itmCand = sheetMeta.find(m => m.rowsLen >= 2 && m.hasItems && /item|detail/i.test(m.sn))
+      || sheetMeta.find(m => m.rowsLen >= 2 && m.hasItems);
+
+    if (sumCand && itmCand && sumCand.sn !== itmCand.sn) {
+      summarySheet = sumCand.sn;
+      itemsSheet = itmCand.sn;
+      return { primarySheet: summarySheet, pairedItemsSheet: itemsSheet };
+    }
+    return { primarySheet: parsed.activeSheet, pairedItemsSheet: '' };
+  }
+
+  function buildPairedItemsIndex(itemsSheetRows, activePrefixes) {
+    const byTokParty = new Map();
+    const byTok = new Map();
+    const byDateParty = new Map();
+    if (!Array.isArray(itemsSheetRows) || itemsSheetRows.length < 2) {
+      return { byTokParty, byTok, byDateParty };
+    }
+    const hIdx = findHeaderRowIndex(itemsSheetRows);
+    const headers = itemsSheetRows[hIdx] || [];
+    const colMap = autoMapColumns(headers);
+    if (colMap.itemName == null) return { byTokParty, byTok, byDateParty };
+    const get = (row, field) => (colMap[field] != null && row[colMap[field]] != null) ? String(row[colMap[field]]).trim() : '';
+
+    const pushTo = (map, k, item) => {
+      if (!k) return;
+      let arr = map.get(k);
+      if (!arr) { arr = []; map.set(k, arr); }
+      arr.push(item);
+    };
+
+    itemsSheetRows.slice(hIdx + 1).forEach(row => {
+      const itemName = caps(get(row, 'itemName'));
+      if (!itemName) return;
+      const rawParty = get(row, 'partyName');
+      const baseParty = caps(rawParty).replace(/\s+/g, ' ').trim();
+      const partyName = (activePrefixes && activePrefixes.length && baseParty)
+        ? stripCustomPrefixes(baseParty, activePrefixes)
+        : baseParty;
+      const tokenNo = caps(get(row, 'tokenNo')).trim();
+      const date = parseFlexibleDate(get(row, 'date'));
+      const itemCat = caps(get(row, 'category'));
+      const qtyRaw = parseAmount(get(row, 'qty'));
+      const qty = qtyRaw > 0 ? qtyRaw : 1;
+      const rateRaw = parseAmount(get(row, 'rate'));
+      const lineAmtRaw = parseAmount(get(row, 'amount'));
+      const amt = lineAmtRaw > 0 ? lineAmtRaw : round2(qty * rateRaw);
+      const rate = rateRaw > 0 ? rateRaw : (qty > 0 ? round2(amt / qty) : amt);
+
+      const itemObj = {
+        itemId: '',
+        name: itemName,
+        category: itemCat || 'VYAPAR',
+        code: '',
+        qty: round2(qty),
+        rate: round2(rate),
+        amount: round2(amt)
+      };
+
+      if (tokenNo && partyName) pushTo(byTokParty, `${tokenNo}|${partyName}`, itemObj);
+      if (tokenNo) pushTo(byTok, tokenNo, itemObj);
+      if (date && partyName) pushTo(byDateParty, `${date}|${partyName}`, itemObj);
+    });
+    return { byTokParty, byTok, byDateParty };
+  }
+
+  // --- Group Excel/CSV rows into bills according to mapping (with optional pre-import prefix stripping & paired items merge) ---
+  function buildVyaparPreview(dataRows, colMap, unpaidOnly, skipNonSale, stripPrefixes = true, prefixRaw = DEFAULT_IMPORT_PREFIXES, pairedItemsRows = null) {
     const get = (row, field) => (colMap[field] != null && row[colMap[field]] != null) ? String(row[colMap[field]]).trim() : '';
     const defaultOutlet = (window.AppOutlets && typeof window.AppOutlets.getDefault === 'function')
       ? window.AppOutlets.getDefault()
@@ -1444,7 +1532,8 @@
       if (!g.payMode && payMode) g.payMode = payMode;
       if (note && !g.notes.includes(note)) g.notes.push(note);
       if (statusCell) g.statusText = statusCell;
-      if (totalRaw > g.headerTotal) g.headerTotal = totalRaw;
+      const isLineAmountFallback = (colMap.itemName != null && colMap.total != null && colMap.total === colMap.amount);
+      if (!isLineAmountFallback && totalRaw > g.headerTotal) g.headerTotal = totalRaw;
       if (paidRaw != null && (g.paidVal == null || paidRaw > g.paidVal)) g.paidVal = paidRaw;
 
       // Balance column may contain text like "UNPAID" or numeric amount
@@ -1471,15 +1560,31 @@
       }
     });
 
+    const pairedIdx = pairedItemsRows ? buildPairedItemsIndex(pairedItemsRows, activePrefixes) : null;
     const bills = [];
     let dupCount = 0;
     let skippedPaidCount = 0;
+    let itemsAttachedBills = 0;
     let maxTok = 0;
     const maxTokByOutlet = {};
     const newPartiesMap = new Map();
     const existingSnapshot = (state.partiesLoaded ? state.latestParties : window.AppParties).slice();
 
     groups.forEach(g => {
+      // If summary sheet has no line items, attach real items from paired "Sale Items" sheet
+      if (!g.items.length && pairedIdx) {
+        const tok = caps(g.tokenNo || '').trim();
+        const pnm = g.partyName;
+        const matched = (tok && pnm && pairedIdx.byTokParty.get(`${tok}|${pnm}`))
+          || (tok && pairedIdx.byTok.get(tok))
+          || (g.date && pnm && pairedIdx.byDateParty.get(`${g.date}|${pnm}`))
+          || null;
+        if (matched && matched.length) {
+          g.items = matched.map(it => ({ ...it }));
+          g.rowSum = round2(g.items.reduce((s, it) => s + Number(it.amount || 0), 0));
+          itemsAttachedBills++;
+        }
+      }
       // Preserve recorded Bill Total from CSV when present; fall back to item sum only if Bill Total is blank/0
       const total = round2(g.headerTotal > 0.01 ? g.headerTotal : g.rowSum);
       if (total <= 0.01) return;
@@ -1591,6 +1696,7 @@
       skippedCancelledCount,
       skippedTypeRows,
       strippedPrefixBills,
+      itemsAttachedBills,
       maxTok,
       maxTokByOutlet,
       totalUnpaidSum
@@ -2467,13 +2573,17 @@
   function renderVyaparTab(host) {
     let previewHtml = '';
     if (vyaparState) {
+      const pairedRows = (vyaparState.mergePairedItems && vyaparState.pairedItemsSheet && vyaparState.activeSheet !== vyaparState.pairedItemsSheet && vyaparState.sheets)
+        ? vyaparState.sheets[vyaparState.pairedItemsSheet]
+        : null;
       const pv = buildVyaparPreview(
         vyaparState.dataRows,
         vyaparState.colMap,
         vyaparState.unpaidOnly,
         vyaparState.skipNonSale,
         vyaparState.stripPrefixes,
-        vyaparState.prefixInput
+        vyaparState.prefixInput,
+        pairedRows
       );
       const colOpts = ['<option value="">— Ignore —</option>']
         .concat(vyaparState.headers.map((h, i) => `<option value="${i}">${esc(h || ('Col ' + (i + 1)))}</option>`));
@@ -2510,6 +2620,7 @@
           <div class="ie-muted" style="margin-bottom:8px;">
             Duplicates skipped: <strong>${pv.dupCount}</strong> •
             Paid skipped: <strong>${pv.skippedPaidCount}</strong>${pv.skippedCancelledCount ? ` • Cancelled skipped: <strong>${pv.skippedCancelledCount}</strong>` : ''}
+            ${pv.itemsAttachedBills > 0 ? `<br><span style="color:#0088A3;font-weight:700;">✓ Auto-attached garment items from "${esc(vyaparState.pairedItemsSheet)}" to ${pv.itemsAttachedBills} / ${pv.bills.length} bill(s)</span>` : ''}
             ${pv.strippedPrefixBills > 0 ? `<br><span style="color:#15803D;font-weight:700;">✓ Prefixes auto-stripped on ${pv.strippedPrefixBills} bill(s) before creating parties</span>` : ''}
             ${pv.maxTok > 0 ? `<br>Highest token captured: <strong>${pv.maxTok}</strong> → next bill auto-starts at <strong>${pv.maxTok + 1}</strong>` : ''}
           </div>
@@ -2594,7 +2705,11 @@
       if (!file) return;
       try {
         const parsed = await readSpreadsheetFile(file);
-        const rows = parsed.rows || [];
+        const paired = detectVyaparPairedSheets(parsed);
+        const chosenSheet = paired.primarySheet || parsed.activeSheet;
+        const rows = (parsed.isExcel && chosenSheet && parsed.sheets && parsed.sheets[chosenSheet])
+          ? parsed.sheets[chosenSheet]
+          : (parsed.rows || []);
         if (rows.length < 2) {
           toast('File has no data rows');
           return;
@@ -2606,7 +2721,9 @@
           fileName: file.name,
           isExcel: parsed.isExcel,
           sheetNames: parsed.sheetNames,
-          activeSheet: parsed.activeSheet,
+          activeSheet: chosenSheet,
+          pairedItemsSheet: paired.pairedItemsSheet || '',
+          mergePairedItems: Boolean(paired.pairedItemsSheet),
           sheets: parsed.sheets,
           headers,
           dataRows: rows.slice(hIdx + 1),
@@ -2673,13 +2790,17 @@
       host.querySelector('#ie-v-import').onclick = async () => {
         if (!AppDB.requireOnline()) return;
         if (pxInp) vyaparState.prefixInput = caps(pxInp.value);
+        const pairedRows = (vyaparState.mergePairedItems && vyaparState.pairedItemsSheet && vyaparState.activeSheet !== vyaparState.pairedItemsSheet && vyaparState.sheets)
+          ? vyaparState.sheets[vyaparState.pairedItemsSheet]
+          : null;
         const pv = buildVyaparPreview(
           vyaparState.dataRows,
           vyaparState.colMap,
           vyaparState.unpaidOnly,
           vyaparState.skipNonSale,
           vyaparState.stripPrefixes,
-          vyaparState.prefixInput
+          vyaparState.prefixInput,
+          pairedRows
         );
         if (!pv.bills.length) return;
         if (!confirm(`Import ${pv.bills.length} bill(s) (${fmtRs(pv.totalUnpaidSum)} unpaid) and auto-create ${pv.newPartiesCount} clean customer(s)?`)) return;

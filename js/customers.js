@@ -7,6 +7,7 @@
 
   let partyFilter = 'ALL';
   let activePartyId = null;
+  let clubModalOpen = false;
   let stmtFrom = monthStartLocal();
   let stmtTo = todayLocal();
   let stmtAll = true;
@@ -682,6 +683,28 @@
     return window.AppTxns.filter(t => t.partyId === partyId);
   }
 
+  function buildPartyStatsMaps() {
+    const billCountMap = new Map();
+    const balMap = new Map();
+    const parties = window.AppParties || [];
+    for (let i = 0; i < parties.length; i++) {
+      const p = parties[i];
+      if (p && p.id) balMap.set(p.id, Number(p.openingBalance || 0));
+    }
+    const txns = window.AppTxns || [];
+    for (let i = 0; i < txns.length; i++) {
+      const t = txns[i];
+      if (!t || !t.partyId) continue;
+      const pid = t.partyId;
+      billCountMap.set(pid, (billCountMap.get(pid) || 0) + 1);
+      const cur = balMap.get(pid) || 0;
+      if (t.type === 'PAYMENT') balMap.set(pid, cur - getUnlinkedAmount(t));
+      else balMap.set(pid, cur + Number(t.total || 0) - Number(t.paid || 0));
+    }
+    balMap.forEach((v, k) => balMap.set(k, round2(v)));
+    return { billCountMap, balMap };
+  }
+
   window.getPartyBalance = function (partyId) {
     const party = window.AppParties.find(p => p.id === partyId);
     let bal = party ? Number(party.openingBalance || 0) : 0;
@@ -825,9 +848,10 @@
     const listEl = document.getElementById('party-list');
     const q = (document.getElementById('party-search').value || '').trim().toLowerCase();
 
+    const { balMap } = buildPartyStatsMaps();
     let totalDue = 0;
     const enriched = window.AppParties.map(p => {
-      const bal = window.getPartyBalance(p.id);
+      const bal = balMap.get(p.id) || 0;
       if (bal > 0) totalDue += bal;
       return { ...p, bal };
     });
@@ -1106,9 +1130,10 @@
     return groups;
   }
 
-  function pickPrimaryParty(members) {
+  function pickPrimaryParty(members, billCountMap = null) {
+    const getCnt = (id) => billCountMap ? (billCountMap.get(id) || 0) : getPartyTxns(id).length;
     return members.slice().sort((a, b) => {
-      const bDiff = getPartyTxns(b.id).length - getPartyTxns(a.id).length;
+      const bDiff = getCnt(b.id) - getCnt(a.id);
       if (bDiff !== 0) return bDiff;
       const pDiff = (normPartyPhone10(b.phone) ? 1 : 0) - (normPartyPhone10(a.phone) ? 1 : 0);
       if (pDiff !== 0) return pDiff;
@@ -1118,8 +1143,8 @@
     })[0];
   }
 
-  function computeMergedPartyFields(members, override = null) {
-    const primary = pickPrimaryParty(members);
+  function computeMergedPartyFields(members, override = null, billCountMap = null) {
+    const primary = pickPrimaryParty(members, billCountMap);
     const dups = members.filter(p => p.id !== primary.id);
 
     if (override) {
@@ -1176,182 +1201,218 @@
     return { primary, dups, name: mName, phone: mPhone, address: mAddr, flatNo: mFlat, area: mArea, openingBalance: mOpen, notes: mNotes };
   }
 
-  // Reliable merge engine for both single-group and bulk multi-group clubbing.
-  // Uses set(..., { merge: true }) so stale/missing cached docs NEVER trigger Firestore not-found errors.
+  function withMergeTimeout(promise, ms, label) {
+    let timer = null;
+    const tp = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        const err = new Error(`${label || 'Firestore'} timed out — check internet or Firebase quota`);
+        err.code = 'timeout';
+        reject(err);
+      }, ms);
+    });
+    return Promise.race([promise, tp]).finally(() => { if (timer) clearTimeout(timer); });
+  }
+
+  // Ultra-reliable Wave-by-Wave Merge Engine (15 groups per atomic wave).
+  // Each wave commits primary updates + bill moves + duplicate deletes TOGETHER and persists locally immediately,
+  // so bulk clubbing 100+ groups is fast, never freezes the UI, and never loses progress on flaky networks.
   async function executeMergeGroups(groupSpecs, onProgress) {
     if (!AppDB.requireOnline()) return null;
     const specs = (groupSpecs || []).filter(s => s && Array.isArray(s.members) && s.members.length >= 2);
     if (!specs.length) return { groupsMerged: 0, partiesRemoved: 0, billsMoved: 0, lastPrimaryId: '' };
 
-    const ops = [];
-    const dupIdsToDelete = [];
-    const dupObjsForCustomerDb = [];
-    const updatedPrimaryParties = [];
-    const targetByPartyId = new Map();
+    const { billCountMap } = buildPartyStatsMaps();
+    const WAVE_SIZE = 15;
+    let groupsDone = 0;
+    let totalPartiesRemoved = 0;
+    let totalBillsMoved = 0;
     let lastPrimaryId = '';
+    const allDeletedIds = [];
+    const allUpdatedPrimariesForPwa = [];
+    const allDeletedObjsForPwa = [];
 
-    specs.forEach(spec => {
-      const m = computeMergedPartyFields(spec.members, spec.override || null);
-      if (!m.name) return;
-      lastPrimaryId = m.primary.id;
+    for (let wStart = 0; wStart < specs.length; wStart += WAVE_SIZE) {
+      const waveSpecs = specs.slice(wStart, wStart + WAVE_SIZE);
+      const waveEnd = Math.min(specs.length, wStart + waveSpecs.length);
+      if (typeof onProgress === 'function') {
+        onProgress(`Clubbing ${wStart + 1}–${waveEnd} of ${specs.length} groups...`);
+      }
 
-      const pData = {
-        name: m.name,
-        phone: m.phone,
-        address: m.address,
-        flatNo: m.flatNo,
-        area: m.area,
-        openingBalance: m.openingBalance,
-        notes: m.notes,
-        updatedAt: AppDB.serverTimestamp()
-      };
-      ops.push({ ref: AppDB.collections.parties.doc(m.primary.id), data: pData });
-      updatedPrimaryParties.push({
-        ...m.primary,
-        name: m.name,
-        phone: m.phone,
-        address: m.address,
-        flatNo: m.flatNo,
-        area: m.area,
-        openingBalance: m.openingBalance,
-        notes: m.notes
-      });
+      const writeOps = [];
+      const deleteIds = [];
+      const deleteObjs = [];
+      const updatedPrimaries = [];
+      const targetByPartyId = new Map();
 
-      spec.members.forEach(p => {
-        targetByPartyId.set(p.id, {
-          partyId: m.primary.id,
-          partyName: m.name,
-          partyPhone: m.phone
+      waveSpecs.forEach(spec => {
+        const m = computeMergedPartyFields(spec.members, spec.override || null, billCountMap);
+        if (!m.name) return;
+        lastPrimaryId = m.primary.id;
+
+        writeOps.push({
+          ref: AppDB.collections.parties.doc(m.primary.id),
+          data: {
+            name: m.name,
+            phone: m.phone,
+            address: m.address,
+            flatNo: m.flatNo,
+            area: m.area,
+            openingBalance: m.openingBalance,
+            notes: m.notes,
+            updatedAt: AppDB.serverTimestamp()
+          }
+        });
+        updatedPrimaries.push({
+          ...m.primary,
+          name: m.name,
+          phone: m.phone,
+          address: m.address,
+          flatNo: m.flatNo,
+          area: m.area,
+          openingBalance: m.openingBalance,
+          notes: m.notes
+        });
+        spec.members.forEach(p => {
+          targetByPartyId.set(p.id, {
+            partyId: m.primary.id,
+            partyName: m.name,
+            partyPhone: m.phone
+          });
+        });
+        m.dups.forEach(d => {
+          deleteIds.push(d.id);
+          deleteObjs.push(d);
         });
       });
 
-      m.dups.forEach(d => {
-        dupIdsToDelete.push(d.id);
-        dupObjsForCustomerDb.push(d);
-      });
-    });
-
-    // Fetch all linked bills in fast parallel `in` chunks (10 partyIds per query, 8 queries per wave)
-    const allPartyIds = Array.from(targetByPartyId.keys());
-    const inChunks = [];
-    for (let i = 0; i < allPartyIds.length; i += 10) {
-      inChunks.push(allPartyIds.slice(i, i + 10));
-    }
-    const seenTx = new Set();
-    const localTxnUpdates = [];
-    let scannedWaves = 0;
-    if (typeof onProgress === 'function') onProgress(`Finding linked bills (0 / ${allPartyIds.length} parties)...`);
-
-    for (let i = 0; i < inChunks.length; i += 8) {
-      const wave = inChunks.slice(i, i + 8);
-      const snaps = await Promise.all(
-        wave.map(chunk => AppDB.collections.txns.where('partyId', 'in', chunk).get())
-      );
-      snaps.forEach(sn => {
-        sn.docs.forEach(d => {
-          if (seenTx.has(d.id)) return;
-          seenTx.add(d.id);
-          const td = d.data() || {};
-          const tgt = targetByPartyId.get(td.partyId);
-          if (!tgt) return;
-          ops.push({
-            ref: d.ref,
-            data: {
+      // Fetch linked bills ONLY for this wave's parties (in chunks of 10, parallel)
+      const wavePartyIds = Array.from(targetByPartyId.keys());
+      const inChunks = [];
+      for (let i = 0; i < wavePartyIds.length; i += 10) {
+        inChunks.push(wavePartyIds.slice(i, i + 10));
+      }
+      const seenTx = new Set();
+      const localTxnUpdates = [];
+      if (inChunks.length) {
+        const snaps = await withMergeTimeout(
+          Promise.all(inChunks.map(chunk => AppDB.collections.txns.where('partyId', 'in', chunk).get())),
+          20000,
+          'Bill lookup'
+        );
+        snaps.forEach(sn => {
+          sn.docs.forEach(d => {
+            if (seenTx.has(d.id)) return;
+            seenTx.add(d.id);
+            const td = d.data() || {};
+            const tgt = targetByPartyId.get(td.partyId);
+            if (!tgt) return;
+            writeOps.push({
+              ref: d.ref,
+              data: {
+                partyId: tgt.partyId,
+                partyName: tgt.partyName,
+                partyPhone: tgt.partyPhone,
+                updatedAt: AppDB.serverTimestamp()
+              }
+            });
+            localTxnUpdates.push({
+              id: d.id,
               partyId: tgt.partyId,
               partyName: tgt.partyName,
-              partyPhone: tgt.partyPhone,
-              updatedAt: AppDB.serverTimestamp()
-            }
-          });
-          localTxnUpdates.push({
-            id: d.id,
-            partyId: tgt.partyId,
-            partyName: tgt.partyName,
-            partyPhone: tgt.partyPhone
+              partyPhone: tgt.partyPhone
+            });
           });
         });
-      });
-      scannedWaves += wave.length;
-      const doneP = Math.min(allPartyIds.length, scannedWaves * 10);
-      if (typeof onProgress === 'function') onProgress(`Finding linked bills (${doneP} / ${allPartyIds.length} parties)...`);
-    }
-
-    // Commit party & bill updates in chunks of 350 using merge:true (never throws not-found!)
-    let updDone = 0;
-    for (let i = 0; i < ops.length; i += 350) {
-      const chunk = ops.slice(i, i + 350);
-      const batch = AppDB.db.batch();
-      chunk.forEach(op => batch.set(op.ref, op.data, { merge: true }));
-      await batch.commit();
-      updDone += chunk.length;
-      if (typeof onProgress === 'function') onProgress(`Updating ${updDone} / ${ops.length} records...`);
-    }
-
-    // Delete merged duplicate party docs in clean batches (avoids concurrent sync_deletes write contention)
-    if (dupIdsToDelete.length) {
-      let delDone = 0;
-      for (let i = 0; i < dupIdsToDelete.length; i += 350) {
-        const chunk = dupIdsToDelete.slice(i, i + 350);
-        const batch = AppDB.db.batch();
-        chunk.forEach(did => batch.delete(AppDB.collections.parties.doc(did)));
-        await batch.commit();
-        delDone += chunk.length;
-        if (typeof onProgress === 'function') onProgress(`Removing ${delDone} / ${dupIdsToDelete.length} duplicates...`);
       }
-      // Best-effort single sync_deletes log update so other phones clear deleted parties from IndexedDB too
-      try {
-        const sdRef = AppDB.collections.meta.doc('sync_deletes');
-        const sdDoc = await sdRef.get();
-        const prevLog = (sdDoc.exists && Array.isArray(sdDoc.data().log)) ? sdDoc.data().log : [];
-        const nowMs = Date.now();
-        const delSet = new Set(dupIdsToDelete);
-        const mergedLog = prevLog.filter(x => x && !(x.c === 'parties' && delSet.has(x.id)));
-        dupIdsToDelete.forEach(did => mergedLog.push({ c: 'parties', id: did, at: nowMs }));
-        sdRef.set({ log: mergedLog.slice(-160), updatedAt: AppDB.serverTimestamp() }, { merge: true }).catch(() => {});
-      } catch {}
+
+      // Combine updates + deletes into small atomic Firestore batches (<= 300 ops each) with timeout
+      const allBatchOps = [
+        ...writeOps.map(op => ({ kind: 'set', ref: op.ref, data: op.data })),
+        ...deleteIds.map(did => ({ kind: 'del', ref: AppDB.collections.parties.doc(did) }))
+      ];
+      for (let i = 0; i < allBatchOps.length; i += 300) {
+        const chunk = allBatchOps.slice(i, i + 300);
+        const batch = AppDB.db.batch();
+        chunk.forEach(op => {
+          if (op.kind === 'set') batch.set(op.ref, op.data, { merge: true });
+          else batch.delete(op.ref);
+        });
+        await withMergeTimeout(batch.commit(), 25000, 'Save batch');
+      }
+
+      // Immediately update local IndexedDB cache for THIS completed wave
+      const dupSet = new Set(deleteIds);
+      if (AppDB.partiesSync) {
+        deleteIds.forEach(did => AppDB.partiesSync.removeLocal(did));
+        updatedPrimaries.forEach(p => AppDB.partiesSync.upsertLocal(p));
+      } else {
+        const updById = new Map(updatedPrimaries.map(p => [p.id, p]));
+        window.AppParties = (window.AppParties || [])
+          .filter(p => !dupSet.has(p.id))
+          .map(p => updById.get(p.id) || p);
+      }
+
+      if (localTxnUpdates.length) {
+        const txUpdMap = new Map(localTxnUpdates.map(u => [u.id, u]));
+        (window.AppTxns || []).slice().forEach(t => {
+          const u = txUpdMap.get(t.id);
+          if (u) {
+            const merged = { ...t, partyId: u.partyId, partyName: u.partyName, partyPhone: u.partyPhone };
+            if (AppDB.txnsSync) AppDB.txnsSync.upsertLocal(merged);
+            else Object.assign(t, merged);
+          }
+        });
+      }
+
+      groupsDone += waveSpecs.length;
+      totalPartiesRemoved += deleteIds.length;
+      totalBillsMoved += localTxnUpdates.length;
+      deleteIds.forEach(did => allDeletedIds.push(did));
+      updatedPrimaries.forEach(p => allUpdatedPrimariesForPwa.push(p));
+      deleteObjs.forEach(d => allDeletedObjsForPwa.push(d));
+
+      if (typeof onProgress === 'function') {
+        onProgress(`Done ${groupsDone} / ${specs.length} groups (${totalPartiesRemoved} merged)...`);
+      }
+      // Yield 20ms to browser UI thread between waves so Android WebView stays responsive
+      if (wStart + WAVE_SIZE < specs.length) {
+        await new Promise(r => setTimeout(r, 20));
+      }
     }
 
-    // Update local caches immediately
-    const dupIdSet = new Set(dupIdsToDelete);
-    if (AppDB.partiesSync) {
-      dupIdsToDelete.forEach(did => AppDB.partiesSync.removeLocal(did));
-      updatedPrimaryParties.forEach(p => AppDB.partiesSync.upsertLocal(p));
-    } else {
-      const updById = new Map(updatedPrimaryParties.map(p => [p.id, p]));
-      window.AppParties = (window.AppParties || [])
-        .filter(p => !dupIdSet.has(p.id))
-        .map(p => updById.get(p.id) || p);
+    // Best-effort single sync_deletes log update (non-blocking) so other phones clear deleted parties from IndexedDB
+    if (allDeletedIds.length) {
+      (async () => {
+        try {
+          const sdRef = AppDB.collections.meta.doc('sync_deletes');
+          const sdDoc = await sdRef.get();
+          const prevLog = (sdDoc.exists && Array.isArray(sdDoc.data().log)) ? sdDoc.data().log : [];
+          const nowMs = Date.now();
+          const delSet = new Set(allDeletedIds);
+          const mergedLog = prevLog.filter(x => x && !(x.c === 'parties' && delSet.has(x.id)));
+          allDeletedIds.forEach(did => mergedLog.push({ c: 'parties', id: did, at: nowMs }));
+          sdRef.set({ log: mergedLog.slice(-220), updatedAt: AppDB.serverTimestamp() }, { merge: true }).catch(() => {});
+        } catch {}
+      })();
     }
 
-    if (localTxnUpdates.length) {
-      const txUpdMap = new Map(localTxnUpdates.map(u => [u.id, u]));
-      (window.AppTxns || []).slice().forEach(t => {
-        const u = txUpdMap.get(t.id);
-        if (u) {
-          const merged = { ...t, partyId: u.partyId, partyName: u.partyName, partyPhone: u.partyPhone };
-          if (AppDB.txnsSync) AppDB.txnsSync.upsertLocal(merged);
-          else Object.assign(t, merged);
-        }
-      });
-    }
-
-    // Sync to ProCustomer PWA gently in background
+    // Sync to ProCustomer PWA gently in background (non-blocking)
     if (window.AppCustomerDB) {
       if (typeof AppCustomerDB.syncParty === 'function') {
-        updatedPrimaryParties.forEach(p => {
+        allUpdatedPrimariesForPwa.forEach(p => {
           if (normPartyPhone10(p.phone)) AppCustomerDB.syncParty(p);
         });
       }
       if (typeof AppCustomerDB.deleteParty === 'function') {
-        dupObjsForCustomerDb.forEach(d => AppCustomerDB.deleteParty(d.id, d.proCustomerProfileId));
+        allDeletedObjsForPwa.forEach(d => AppCustomerDB.deleteParty(d.id, d.proCustomerProfileId));
       }
     }
 
-    renderParties();
+    if (!clubModalOpen) renderParties();
     return {
-      groupsMerged: specs.length,
-      partiesRemoved: dupIdsToDelete.length,
-      billsMoved: localTxnUpdates.length,
+      groupsMerged: groupsDone,
+      partiesRemoved: totalPartiesRemoved,
+      billsMoved: totalBillsMoved,
       lastPrimaryId
     };
   }
@@ -1369,16 +1430,23 @@
     const ignoredKeys = loadIgnoredClubKeys();
     let allParties = [];
     let autoGroups = [];
+    let billCountMap = new Map();
+    let balMap = new Map();
     const groupCheckedMap = new Map(); // group.key -> Set of member party IDs checked inside card
     const bulkSelectedKeys = new Set(); // group.keys selected for 1-tap bulk club
     let bulkInitialized = false;
     let autoFilter = 'ALL'; // ALL | SAFE | DIFF_PH | CUT_TYPO
     let autoSearchQ = '';
     let searchQ = '';
+    let autoRenderLimit = 60;
+    let manualRenderLimit = 60;
     let isMergingNow = false;
     let progressMsg = '';
 
     function refreshGroupsFromStore(resetBulkDefaults = false) {
+      const stats = buildPartyStatsMaps();
+      billCountMap = stats.billCountMap;
+      balMap = stats.balMap;
       allParties = (window.AppParties || []).slice().sort((a, b) => (a.name || '').localeCompare(b.name || ''));
       autoGroups = findSimilarPartyGroups(allParties, ignoredKeys);
       const validKeys = new Set(autoGroups.map(g => g.key));
@@ -1408,15 +1476,49 @@
 
     let step1Mode = (selectedIds.size > 0 || !autoGroups.length) ? 'MANUAL' : 'AUTO';
 
+    clubModalOpen = true;
     const bg = document.createElement('div');
     bg.className = 'p-modal-bg';
     bg.innerHTML = `<div class="p-modal" id="cm-modal-box"></div>`;
     document.body.appendChild(bg);
-    const close = () => { if (!isMergingNow) bg.remove(); };
+    const close = () => {
+      if (isMergingNow) return;
+      clubModalOpen = false;
+      bg.remove();
+      renderParties();
+    };
     bg.addEventListener('click', (e) => { if (e.target === bg) close(); });
 
-    function renderStep1() {
+    function getReadyBulkGroups() {
+      return autoGroups.filter(g => {
+        if (!bulkSelectedKeys.has(g.key)) return false;
+        const chkSet = getGroupCheckedSet(g);
+        return g.members.filter(p => chkSet.has(p.id)).length >= 2;
+      });
+    }
+
+    function updateAutoCountersInPlace() {
       const box = bg.querySelector('#cm-modal-box');
+      if (!box) return;
+      const ready = getReadyBulkGroups();
+      const cntEl = box.querySelector('#cm-chk-cnt');
+      if (cntEl) cntEl.textContent = `${ready.length} group${ready.length === 1 ? '' : 's'} checked`;
+      const bulkBtn = box.querySelector('#cm-bulk-run');
+      if (bulkBtn) {
+        const dis = ready.length === 0 || isMergingNow;
+        bulkBtn.disabled = dis;
+        bulkBtn.style.opacity = dis ? '0.5' : '1';
+        bulkBtn.textContent = isMergingNow
+          ? 'Clubbing...'
+          : `Bulk Club ${ready.length} Group${ready.length === 1 ? '' : 's'}`;
+      }
+    }
+
+    function renderStep1(preserveScroll = false) {
+      const box = bg.querySelector('#cm-modal-box');
+      const prevScrollEl = box ? box.querySelector('.p-modal-scroll') : null;
+      const savedScrollTop = (preserveScroll && prevScrollEl) ? prevScrollEl.scrollTop : 0;
+
       const modeTabsHtml = `
         <div class="cm-mode-tabs">
           <button type="button" class="cm-mode-tab ${step1Mode === 'AUTO' ? 'active' : ''}" id="cm-tab-auto">Auto (${autoGroups.length})</button>
@@ -1440,11 +1542,9 @@
           );
         });
 
-        const readyBulkGroups = autoGroups.filter(g => {
-          if (!bulkSelectedKeys.has(g.key)) return false;
-          const chkSet = getGroupCheckedSet(g);
-          return g.members.filter(p => chkSet.has(p.id)).length >= 2;
-        });
+        const readyBulkGroups = getReadyBulkGroups();
+        const shownSlice = visibleGroups.slice(0, autoRenderLimit);
+        const remainingGroups = visibleGroups.length - shownSlice.length;
 
         const filterChipsHtml = autoGroups.length ? `
           <div class="cm-flt-bar" id="cm-flt-bar">
@@ -1455,16 +1555,17 @@
           </div>
           <input type="search" id="cm-auto-search" class="p-mod-input" placeholder="Search detected duplicates..." value="${esc(autoSearchQ)}" style="height:37px;font-size:12.5px;margin-bottom:8px;" />
           <div class="cm-qbar">
-            <span style="font-size:11px;font-weight:700;color:#0D2B4E;">${readyBulkGroups.length} group${readyBulkGroups.length === 1 ? '' : 's'} checked</span>
+            <span id="cm-chk-cnt" style="font-size:11px;font-weight:700;color:#0D2B4E;">${readyBulkGroups.length} group${readyBulkGroups.length === 1 ? '' : 's'} checked</span>
             <div class="cm-qbar-btns">
-              <button type="button" class="cm-qbtn" id="cm-sel-safe">Select Safe (${safeCount})</button>
-              <button type="button" class="cm-qbtn" id="cm-sel-vis">Select Shown</button>
+              <button type="button" class="cm-qbtn" id="cm-sel-safe">Safe (${safeCount})</button>
+              <button type="button" class="cm-qbtn" id="cm-sel-20">Pick 20</button>
+              <button type="button" class="cm-qbtn" id="cm-sel-vis">All Shown</button>
               <button type="button" class="cm-qbtn" id="cm-sel-none">Clear</button>
             </div>
           </div>` : '';
 
-        const bodyHtml = visibleGroups.length
-          ? visibleGroups.map((grp) => {
+        const bodyHtml = shownSlice.length
+          ? shownSlice.map((grp) => {
               const gIdx = autoGroups.indexOf(grp);
               const chkSet = getGroupCheckedSet(grp);
               const selCnt = grp.members.filter(p => chkSet.has(p.id)).length;
@@ -1476,21 +1577,21 @@
                 ? `<div style="font-size:10.5px;color:#BE123C;font-weight:600;margin-bottom:5px;">2 different numbers — tick only if same person (2nd number saved in Notes)</div>`
                 : '';
               return `
-              <div class="cm-sug-card ${isBulkOn ? 'is-bulk-on' : ''} ${grp.hasDiffPhones ? 'is-diff-ph' : ''}">
+              <div class="cm-sug-card ${isBulkOn ? 'is-bulk-on' : ''} ${grp.hasDiffPhones ? 'is-diff-ph' : ''}" data-card-g="${gIdx}">
                 <div class="cm-sug-head" data-bulk-tog="${gIdx}">
                   <div class="cm-sug-head-l">
-                    <input type="checkbox" ${isBulkOn ? 'checked' : ''} />
+                    <input type="checkbox" class="cm-head-chk" ${isBulkOn ? 'checked' : ''} />
                     <span class="cm-sug-badge ${grp.cls}">${esc(grp.reason)}</span>
                     ${grp.hasDiffPhones ? `<span class="cm-sug-badge warn-ph">⚠ DIFF PHONES</span>` : ''}
                   </div>
-                  <span style="font-size:10.5px;color:#64748B;font-weight:600;white-space:nowrap;">${selCnt}/${grp.members.length}</span>
+                  <span class="cm-card-cnt" style="font-size:10.5px;color:#64748B;font-weight:600;white-space:nowrap;">${selCnt}/${grp.members.length}</span>
                 </div>
                 ${diffPhHint}
                 ${multiHint}
                 ${grp.members.map(p => {
                   const isChk = chkSet.has(p.id);
-                  const txCnt = getPartyTxns(p.id).length;
-                  const bal = window.getPartyBalance ? window.getPartyBalance(p.id) : 0;
+                  const txCnt = billCountMap.get(p.id) || 0;
+                  const bal = balMap.get(p.id) || 0;
                   const sub = [p.phone || 'No phone', `${txCnt} bill${txCnt === 1 ? '' : 's'}`].filter(Boolean).join(' • ');
                   return `
                     <div class="cm-sug-item ${isChk ? '' : 'is-off'}" data-sug-g="${gIdx}" data-sug-pid="${esc(p.id)}">
@@ -1508,7 +1609,9 @@
                   <button type="button" class="cm-sug-btn fast" data-sug-fast="${gIdx}" ${(selCnt < 2 || isMergingNow) ? 'disabled style="opacity:0.45;"' : ''}>✓ 1-Tap Club</button>
                 </div>
               </div>`;
-            }).join('')
+            }).join('') + (remainingGroups > 0
+              ? `<button type="button" id="cm-auto-more" style="width:100%;height:38px;border-radius:10px;border:1.5px solid #CBD5E1;background:#F8FAFC;color:#0D2B4E;font-family:inherit;font-size:12px;font-weight:700;cursor:pointer;margin-top:4px;">Show ${Math.min(60, remainingGroups)} more (${remainingGroups} remaining)</button>`
+              : '')
           : `<div style="text-align:center;color:#64748B;padding:24px 10px;font-size:12.5px;">
                <div style="font-weight:700;color:#0D2B4E;margin-bottom:4px;">${autoGroups.length ? 'No groups in this filter' : 'No duplicates found!'}</div>
                <div>${autoGroups.length ? 'Try switching filter or clearing search.' : 'All party names & phones look distinct, or use Manual Select.'}</div>
@@ -1547,9 +1650,14 @@
           </div>
         `;
 
+        if (preserveScroll) {
+          const newScrollEl = box.querySelector('.p-modal-scroll');
+          if (newScrollEl) newScrollEl.scrollTop = savedScrollTop;
+        }
+
         box.querySelector('#cm-x').onclick = close;
         box.querySelector('#cm-cancel').onclick = close;
-        box.querySelector('#cm-tab-manual').onclick = () => { if (!isMergingNow) { step1Mode = 'MANUAL'; renderStep1(); } };
+        box.querySelector('#cm-tab-manual').onclick = () => { if (!isMergingNow) { step1Mode = 'MANUAL'; renderStep1(false); } };
 
         const fltBar = box.querySelector('#cm-flt-bar');
         if (fltBar) {
@@ -1557,19 +1665,29 @@
             const b = e.target.closest('.cm-flt-chip');
             if (!b || isMergingNow) return;
             autoFilter = b.dataset.af;
-            renderStep1();
+            autoRenderLimit = 60;
+            renderStep1(false);
           };
         }
         const aSearch = box.querySelector('#cm-auto-search');
         if (aSearch) {
           aSearch.oninput = () => {
             autoSearchQ = aSearch.value;
-            renderStep1();
+            autoRenderLimit = 60;
+            renderStep1(false);
           };
           if (prevAutoFocus) {
             aSearch.focus();
             try { if (typeof prevPos === 'number') aSearch.setSelectionRange(prevPos, prevPos); } catch {}
           }
+        }
+
+        const autoMoreBtn = box.querySelector('#cm-auto-more');
+        if (autoMoreBtn) {
+          autoMoreBtn.onclick = () => {
+            autoRenderLimit += 60;
+            renderStep1(true);
+          };
         }
 
         const selSafeBtn = box.querySelector('#cm-sel-safe');
@@ -1578,7 +1696,16 @@
             if (isMergingNow) return;
             bulkSelectedKeys.clear();
             autoGroups.forEach(g => { if (g.isSafe) bulkSelectedKeys.add(g.key); });
-            renderStep1();
+            renderStep1(true);
+          };
+        }
+        const sel20Btn = box.querySelector('#cm-sel-20');
+        if (sel20Btn) {
+          sel20Btn.onclick = () => {
+            if (isMergingNow) return;
+            bulkSelectedKeys.clear();
+            visibleGroups.slice(0, 20).forEach(g => bulkSelectedKeys.add(g.key));
+            renderStep1(true);
           };
         }
         const selVisBtn = box.querySelector('#cm-sel-vis');
@@ -1586,7 +1713,7 @@
           selVisBtn.onclick = () => {
             if (isMergingNow) return;
             visibleGroups.forEach(g => bulkSelectedKeys.add(g.key));
-            renderStep1();
+            renderStep1(true);
           };
         }
         const selNoneBtn = box.querySelector('#cm-sel-none');
@@ -1594,18 +1721,65 @@
           selNoneBtn.onclick = () => {
             if (isMergingNow) return;
             bulkSelectedKeys.clear();
-            renderStep1();
+            renderStep1(true);
           };
         }
 
+        // In-place toggle for group header checkbox — ZERO scroll jump & instant response!
         box.querySelectorAll('[data-bulk-tog]').forEach(head => {
           head.onclick = () => {
             if (isMergingNow) return;
-            const grp = autoGroups[Number(head.dataset.bulkTog)];
+            const gIdx = Number(head.dataset.bulkTog);
+            const grp = autoGroups[gIdx];
             if (!grp) return;
+            const chkSet = getGroupCheckedSet(grp);
+            const selCnt = grp.members.filter(p => chkSet.has(p.id)).length;
             if (bulkSelectedKeys.has(grp.key)) bulkSelectedKeys.delete(grp.key);
-            else bulkSelectedKeys.add(grp.key);
-            renderStep1();
+            else if (selCnt >= 2) bulkSelectedKeys.add(grp.key);
+            const isOn = bulkSelectedKeys.has(grp.key) && selCnt >= 2;
+            const card = head.closest('.cm-sug-card');
+            if (card) card.classList.toggle('is-bulk-on', isOn);
+            const cb = head.querySelector('.cm-head-chk');
+            if (cb) cb.checked = isOn;
+            updateAutoCountersInPlace();
+          };
+        });
+
+        // In-place toggle for member checkbox inside a card — ZERO scroll jump & instant response!
+        box.querySelectorAll('.cm-sug-item[data-sug-pid]').forEach(row => {
+          row.onclick = () => {
+            if (isMergingNow) return;
+            const gIdx = Number(row.dataset.sugG);
+            const grp = autoGroups[gIdx];
+            if (!grp) return;
+            const pid = row.dataset.sugPid;
+            const chkSet = getGroupCheckedSet(grp);
+            if (chkSet.has(pid)) chkSet.delete(pid);
+            else chkSet.add(pid);
+            const isChk = chkSet.has(pid);
+            row.classList.toggle('is-off', !isChk);
+            const rcb = row.querySelector('input[type="checkbox"]');
+            if (rcb) rcb.checked = isChk;
+
+            const selCnt = grp.members.filter(p => chkSet.has(p.id)).length;
+            if (selCnt < 2) bulkSelectedKeys.delete(grp.key);
+            const card = row.closest('.cm-sug-card');
+            if (card) {
+              const isOn = bulkSelectedKeys.has(grp.key) && selCnt >= 2;
+              card.classList.toggle('is-bulk-on', isOn);
+              const hcb = card.querySelector('.cm-head-chk');
+              if (hcb) hcb.checked = isOn;
+              const cntSp = card.querySelector('.cm-card-cnt');
+              if (cntSp) cntSp.textContent = `${selCnt}/${grp.members.length}`;
+              const revB = card.querySelector('[data-sug-rev]');
+              const fastB = card.querySelector('[data-sug-fast]');
+              [revB, fastB].forEach(b => {
+                if (!b) return;
+                b.disabled = selCnt < 2;
+                b.style.opacity = selCnt < 2 ? '0.45' : '1';
+              });
+            }
+            updateAutoCountersInPlace();
           };
         });
 
@@ -1618,23 +1792,7 @@
             bulkSelectedKeys.delete(grp.key);
             saveIgnoredClubKeys(ignoredKeys);
             autoGroups = autoGroups.filter(g => g.key !== grp.key);
-            renderStep1();
-          };
-        });
-
-        box.querySelectorAll('.cm-sug-item[data-sug-pid]').forEach(row => {
-          row.onclick = () => {
-            if (isMergingNow) return;
-            const grp = autoGroups[Number(row.dataset.sugG)];
-            if (!grp) return;
-            const pid = row.dataset.sugPid;
-            const chkSet = getGroupCheckedSet(grp);
-            if (chkSet.has(pid)) chkSet.delete(pid);
-            else chkSet.add(pid);
-            if (grp.members.filter(p => chkSet.has(p.id)).length < 2) {
-              bulkSelectedKeys.delete(grp.key);
-            }
-            renderStep1();
+            renderStep1(true);
           };
         });
 
@@ -1666,7 +1824,7 @@
             }
             isMergingNow = true;
             progressMsg = 'Clubbing...';
-            renderStep1();
+            renderStep1(true);
             try {
               const res = await executeMergeGroups([{ members: picked }], (msg) => {
                 progressMsg = msg;
@@ -1675,17 +1833,17 @@
               });
               isMergingNow = false;
               progressMsg = '';
-              if (!res) { renderStep1(); return; }
+              if (!res) { renderStep1(true); return; }
               refreshGroupsFromStore(false);
               showToast(`Clubbed into 1 party (${res.billsMoved} bill${res.billsMoved === 1 ? '' : 's'} linked)`);
-              renderStep1();
+              renderStep1(true);
             } catch (err) {
               console.error('[Club1Tap] failed:', err);
               isMergingNow = false;
               const reason = (err && (err.code || err.message)) ? String(err.code || err.message).slice(0, 75) : 'unknown error';
               progressMsg = `Error: ${reason}`;
               showToast(`Merge failed: ${reason}`);
-              renderStep1();
+              renderStep1(true);
             }
           };
         });
@@ -1693,8 +1851,9 @@
         const bulkBtn = box.querySelector('#cm-bulk-run');
         if (bulkBtn) {
           bulkBtn.onclick = async () => {
-            if (isMergingNow || !readyBulkGroups.length || !AppDB.requireOnline()) return;
-            const specs = readyBulkGroups.map(g => {
+            const currentReady = getReadyBulkGroups();
+            if (isMergingNow || !currentReady.length || !AppDB.requireOnline()) return;
+            const specs = currentReady.map(g => {
               const chkSet = getGroupCheckedSet(g);
               return { members: g.members.filter(p => chkSet.has(p.id)), hasDiffPhones: g.hasDiffPhones };
             }).filter(s => s.members.length >= 2);
@@ -1705,12 +1864,12 @@
             const warnLine = diffCnt ? `
 ⚠ Includes ${diffCnt} group(s) with different phone numbers (2nd phone saved in Notes).` : '';
             if (!confirm(`Club ${specs.length} selected group(s) now?
-• ${totalDupRemove} duplicate customer(s) will merge into their primary profile.
+• ${totalDupRemove} duplicate customer(s) will merge in fast waves of 15.
 • All linked bills will update automatically.${warnLine}`)) return;
 
             isMergingNow = true;
             progressMsg = 'Starting bulk club...';
-            renderStep1();
+            renderStep1(true);
             try {
               const res = await executeMergeGroups(specs, (msg) => {
                 progressMsg = msg;
@@ -1719,17 +1878,18 @@
               });
               isMergingNow = false;
               progressMsg = '';
-              if (!res) { renderStep1(); return; }
+              if (!res) { renderStep1(true); return; }
               refreshGroupsFromStore(false);
               showToast(`Clubbed ${res.groupsMerged} group(s), merged ${res.partiesRemoved} duplicates & updated ${res.billsMoved} bills!`);
-              renderStep1();
+              renderStep1(false);
             } catch (err) {
               console.error('[BulkClub] failed:', err);
               isMergingNow = false;
+              refreshGroupsFromStore(false);
               const reason = (err && (err.code || err.message)) ? String(err.code || err.message).slice(0, 75) : 'unknown error';
-              progressMsg = `Error: ${reason}`;
-              showToast(`Bulk merge failed: ${reason}`);
-              renderStep1();
+              progressMsg = `Stopped: ${reason}`;
+              showToast(`Bulk club stopped: ${reason}`);
+              renderStep1(true);
             }
           };
         }
@@ -1741,22 +1901,23 @@
             ignoredKeys.clear();
             saveIgnoredClubKeys(ignoredKeys);
             refreshGroupsFromStore(false);
-            renderStep1();
+            renderStep1(false);
           };
         }
         return;
       }
 
+      // MANUAL SELECT MODE — Fast, paginated, ZERO scroll-jump on tap!
       const q = searchQ.trim().toLowerCase();
       const filtered = allParties.filter(p => !q ||
         (p.name || '').toLowerCase().includes(q) ||
         (p.phone || '').toLowerCase().includes(q) ||
         (p.address || '').toLowerCase().includes(q));
 
-      const ordered = q ? filtered : [
-        ...filtered.filter(p => selectedIds.has(p.id)),
-        ...filtered.filter(p => !selectedIds.has(p.id))
-      ];
+      const shownManual = filtered.slice(0, manualRenderLimit);
+      const remainingManual = filtered.length - shownManual.length;
+      const prevManFocus = document.activeElement && document.activeElement.id === 'cm-search';
+      const prevManPos = prevManFocus ? document.activeElement.selectionStart : null;
 
       box.innerHTML = `
         <div class="p-modal-head">
@@ -1768,12 +1929,13 @@
         </div>
         <div class="p-modal-scroll">
           ${modeTabsHtml}
-          <input type="search" id="cm-search" class="p-mod-input" placeholder="Search duplicate names or phones..." value="${esc(searchQ)}" style="margin-bottom:10px;" />
+          <input type="search" id="cm-search" class="p-mod-input" placeholder="Search duplicate names or phones..." value="${esc(searchQ)}" style="margin-bottom:8px;" />
+          ${selectedIds.size > 0 ? `<div id="cm-man-bar" style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;padding:6px 10px;border-radius:9px;background:#E6F4F7;font-size:11.5px;font-weight:700;color:#0D2B4E;"><span id="cm-man-cnt">${selectedIds.size} selected</span><button type="button" id="cm-man-clr" style="border:none;background:none;color:#BE123C;font-family:inherit;font-size:11px;font-weight:700;cursor:pointer;">Clear Selection</button></div>` : `<div id="cm-man-bar" style="display:none;justify-content:space-between;align-items:center;margin-bottom:8px;padding:6px 10px;border-radius:9px;background:#E6F4F7;font-size:11.5px;font-weight:700;color:#0D2B4E;"><span id="cm-man-cnt">0 selected</span><button type="button" id="cm-man-clr" style="border:none;background:none;color:#BE123C;font-family:inherit;font-size:11px;font-weight:700;cursor:pointer;">Clear Selection</button></div>`}
           <div id="cm-list">
-            ${ordered.length ? ordered.map(p => {
+            ${shownManual.length ? shownManual.map(p => {
               const sel = selectedIds.has(p.id);
-              const txCnt = getPartyTxns(p.id).length;
-              const bal = window.getPartyBalance ? window.getPartyBalance(p.id) : 0;
+              const txCnt = billCountMap.get(p.id) || 0;
+              const bal = balMap.get(p.id) || 0;
               const sub = [p.phone || 'No phone', p.address ? caps(p.address) : '', `${txCnt} bill${txCnt === 1 ? '' : 's'}`].filter(Boolean).join(' • ');
               return `
                 <div class="cm-pick-row ${sel ? 'selected' : ''}" data-cid="${esc(p.id)}">
@@ -1784,7 +1946,9 @@
                   </div>
                   ${bal > 0.01 ? `<span style="font-size:11px;font-weight:700;color:#BE123C;white-space:nowrap;">Due ${fmtRs(bal)}</span>` : ''}
                 </div>`;
-            }).join('') : '<div style="text-align:center;color:#64748B;padding:16px 0;font-size:12.5px;">No matching customers</div>'}
+            }).join('') + (remainingManual > 0
+              ? `<button type="button" id="cm-man-more" style="width:100%;height:38px;border-radius:10px;border:1.5px solid #CBD5E1;background:#F8FAFC;color:#0D2B4E;font-family:inherit;font-size:12px;font-weight:700;cursor:pointer;margin-top:4px;">Show ${Math.min(60, remainingManual)} more (${remainingManual} remaining)</button>`
+              : '') : '<div style="text-align:center;color:#64748B;padding:16px 0;font-size:12.5px;">No matching customers</div>'}
           </div>
         </div>
         <div class="p-modal-foot">
@@ -1795,25 +1959,74 @@
         </div>
       `;
 
+      if (preserveScroll) {
+        const newScrollEl = box.querySelector('.p-modal-scroll');
+        if (newScrollEl) newScrollEl.scrollTop = savedScrollTop;
+      }
+
       box.querySelector('#cm-x').onclick = close;
       box.querySelector('#cm-cancel').onclick = close;
-      box.querySelector('#cm-tab-auto').onclick = () => { step1Mode = 'AUTO'; renderStep1(); };
+      box.querySelector('#cm-tab-auto').onclick = () => { step1Mode = 'AUTO'; renderStep1(false); };
+
       const sInp = box.querySelector('#cm-search');
       sInp.oninput = () => {
         searchQ = sInp.value;
-        const pos = sInp.selectionStart;
-        renderStep1();
-        const nextInp = bg.querySelector('#cm-search');
-        if (nextInp) { nextInp.focus(); try { nextInp.setSelectionRange(pos, pos); } catch {} }
+        manualRenderLimit = 60;
+        renderStep1(false);
       };
+      if (prevManFocus) {
+        sInp.focus();
+        try { if (typeof prevManPos === 'number') sInp.setSelectionRange(prevManPos, prevManPos); } catch {}
+      }
+
+      const manMore = box.querySelector('#cm-man-more');
+      if (manMore) {
+        manMore.onclick = () => {
+          manualRenderLimit += 60;
+          renderStep1(true);
+        };
+      }
+
+      const updateManualFooterInPlace = () => {
+        const nextBtn = box.querySelector('#cm-next');
+        if (nextBtn) {
+          nextBtn.disabled = selectedIds.size < 2;
+          nextBtn.style.opacity = selectedIds.size < 2 ? '0.5' : '1';
+          nextBtn.textContent = `Next (${selectedIds.size} selected) ›`;
+        }
+        const mBar = box.querySelector('#cm-man-bar');
+        const mCnt = box.querySelector('#cm-man-cnt');
+        if (mBar) mBar.style.display = selectedIds.size > 0 ? 'flex' : 'none';
+        if (mCnt) mCnt.textContent = `${selectedIds.size} selected`;
+      };
+
+      const manClr = box.querySelector('#cm-man-clr');
+      if (manClr) {
+        manClr.onclick = () => {
+          selectedIds.clear();
+          box.querySelectorAll('.cm-pick-row.selected').forEach(r => {
+            r.classList.remove('selected');
+            const cb = r.querySelector('input[type="checkbox"]');
+            if (cb) cb.checked = false;
+          });
+          updateManualFooterInPlace();
+        };
+      }
+
+      // In-place toggle in Manual Select — NO scroll jump, NO re-sorting, NO lag!
       box.querySelectorAll('.cm-pick-row').forEach(row => {
         row.onclick = () => {
           const cid = row.dataset.cid;
           if (selectedIds.has(cid)) selectedIds.delete(cid);
           else selectedIds.add(cid);
-          renderStep1();
+          const isSel = selectedIds.has(cid);
+          row.classList.toggle('selected', isSel);
+          const cb = row.querySelector('input[type="checkbox"]');
+          if (cb) cb.checked = isSel;
+          updateManualFooterInPlace();
         };
       });
+
       box.querySelector('#cm-next').onclick = () => {
         if (selectedIds.size < 2) return;
         renderStep2(false);
@@ -1823,16 +2036,16 @@
     function renderStep2(cameFromAuto = false) {
       const box = bg.querySelector('#cm-modal-box');
       const chosen = allParties.filter(p => selectedIds.has(p.id));
-      if (chosen.length < 2) { renderStep1(); return; }
+      if (chosen.length < 2) { renderStep1(false); return; }
 
-      const smart = computeMergedPartyFields(chosen);
+      const smart = computeMergedPartyFields(chosen, null, billCountMap);
       const uniqueNames = Array.from(new Set(chosen.map(p => caps(p.name || '').trim()).filter(Boolean)))
         .sort((a, b) => b.length - a.length);
       const uniquePhones = Array.from(new Set(chosen.map(p => String(p.phone || '').trim()).filter(Boolean)));
       const uniqueAddrs = Array.from(new Set(chosen.map(p => caps(p.address || '').trim()).filter(Boolean)));
       const uniqueNotes = Array.from(new Set(chosen.map(p => caps(p.notes || '').trim()).filter(Boolean)));
       const sumOpening = smart.openingBalance;
-      const totalBills = chosen.reduce((s, p) => s + getPartyTxns(p.id).length, 0);
+      const totalBills = chosen.reduce((s, p) => s + (billCountMap.get(p.id) || 0), 0);
 
       let finalName = smart.name;
       let finalPhone = smart.phone;
@@ -1904,7 +2117,7 @@
 
         window.bindAutoCaps(box);
         box.querySelector('#cm-x2').onclick = close;
-        box.querySelector('#cm-back').onclick = () => renderStep1();
+        box.querySelector('#cm-back').onclick = () => renderStep1(true);
 
         const nameInp = box.querySelector('#cm-final-name');
         const phoneInp = box.querySelector('#cm-final-phone');
@@ -1975,7 +2188,7 @@
             showToast(`Clubbed ${chosen.length} customers (${res.billsMoved} bill${res.billsMoved === 1 ? '' : 's'} linked)`);
             if (cameFromAuto && autoGroups.length > 0) {
               step1Mode = 'AUTO';
-              renderStep1();
+              renderStep1(false);
             } else {
               close();
               if (res.lastPrimaryId) openPartyDetail(res.lastPrimaryId);
@@ -1994,7 +2207,7 @@
       drawStep2();
     }
 
-    renderStep1();
+    renderStep1(false);
   }
 
   function splitPartyAddress(party) {
@@ -2946,6 +3159,7 @@
   }
 
   function refreshUI() {
+    if (clubModalOpen) return;
     renderParties();
     if (activePartyId && !document.getElementById('party-form') && !document.querySelector('.p-modal-bg')) {
       const mod = document.getElementById('module-screen');

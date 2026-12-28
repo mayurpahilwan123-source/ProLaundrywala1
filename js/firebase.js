@@ -604,19 +604,6 @@ const txnsSync = (function () {
       const had = recentMap.delete(docId) | unpaidMap.delete(docId) | advanceMap.delete(docId) | archiveMap.delete(docId);
       if (had) notify(true);
     },
-    bulkUpdateLocal(upserts = [], deleteIds = []) {
-      let changed = false;
-      (deleteIds || []).forEach(id => {
-        if (!id) return;
-        if (recentMap.delete(id) | unpaidMap.delete(id) | advanceMap.delete(id) | archiveMap.delete(id)) changed = true;
-      });
-      (upserts || []).forEach(docObj => {
-        if (!docObj || !docObj.id) return;
-        placeDocInMaps(_sanitizeLocalDoc(docObj));
-        changed = true;
-      });
-      if (changed) notify(true);
-    },
     applyCleanupLocal(trimmedDocs = [], deletedIds = []) {
       deletedIds.forEach(id => {
         recentMap.delete(id);
@@ -1110,18 +1097,6 @@ const partiesSync = (function () {
         rebuildAndNotify(true);
       }
     },
-    bulkUpdateLocal(upserts = [], deleteIds = []) {
-      let changed = false;
-      (deleteIds || []).forEach(id => {
-        if (id && partyMap.delete(id)) changed = true;
-      });
-      (upserts || []).forEach(p => {
-        if (!p || !p.id) return;
-        partyMap.set(p.id, _sanitizeLocalDoc(p));
-        changed = true;
-      });
-      if (changed) rebuildAndNotify(true);
-    },
     async refresh(forceFull = false) {
       return initialLoad(forceFull);
     }
@@ -1526,7 +1501,7 @@ window.AppCustomerDB = {
   pickupRequestsCol: () => customerDb ? customerDb.collection('pickup_requests') : null,
   startSignupSync: _startProCustomerSignupSync,
 
-  syncParty(party) {
+  async syncParty(party) {
     if (!customerDb || !party || !party.id) return;
     try {
       const phone10 = _normPhone10(party.phone || party.phone10 || '');
@@ -1536,9 +1511,35 @@ window.AppCustomerDB = {
       const flatNo = String(party.flatNo || '').trim().toUpperCase();
       const area = String(party.area || '').trim().toUpperCase();
       const address = String(party.address || [flatNo, area].filter(Boolean).join(', ')).trim().toUpperCase();
-      const docId = party.proCustomerProfileId ? String(party.proCustomerProfileId) : ('main_' + party.id);
+      const col = customerDb.collection('customer_profiles');
 
-      customerDb.collection('customer_profiles').doc(docId).set({
+      let docId = party.proCustomerProfileId ? String(party.proCustomerProfileId) : '';
+      const dupIdsToRemove = [];
+
+      // If not yet linked, check ProCustomer by phone10 first so we update the existing account instead of creating a duplicate
+      if (!docId) {
+        try {
+          const snap = await col.where('phone10', '==', phone10).get();
+          if (snap && !snap.empty) {
+            const docs = snap.docs.map(d => ({ id: d.id, data: d.data() || {} }));
+            // Prefer the customer's own signup/auth profile (non-main_ id or one with password/pin)
+            docs.sort((a, b) => {
+              const aAuth = (!a.id.startsWith('main_') || a.data.password || a.data.passwordHash || a.data.pin) ? 1 : 0;
+              const bAuth = (!b.id.startsWith('main_') || b.data.password || b.data.passwordHash || b.data.pin) ? 1 : 0;
+              return bAuth - aAuth;
+            });
+            docId = docs[0].id;
+            // Clean up any extra duplicate main_... docs for this same phone10
+            docs.slice(1).forEach(d => {
+              if (d.id.startsWith('main_')) dupIdsToRemove.push(d.id);
+            });
+          }
+        } catch {}
+      }
+
+      if (!docId) docId = 'main_' + party.id;
+
+      await col.doc(docId).set({
         mainPartyId: party.id,
         phone10,
         name,
@@ -1549,7 +1550,22 @@ window.AppCustomerDB = {
         source: party.source || 'MAIN_APP',
         updatedAtMs: Date.now(),
         updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-      }, { merge: true }).catch(() => {});
+      }, { merge: true });
+
+      if (dupIdsToRemove.length) {
+        dupIdsToRemove.forEach(did => col.doc(did).delete().catch(() => {}));
+      }
+
+      // Persist the linked proCustomerProfileId back to Main App so future edits go directly with 0 extra reads
+      if (party.proCustomerProfileId !== docId) {
+        partiesCol.doc(party.id).set(
+          { proCustomerProfileId: docId, updatedAt: firebase.firestore.FieldValue.serverTimestamp() },
+          { merge: true }
+        ).catch(() => {});
+        if (partiesSync && typeof partiesSync.upsertLocal === 'function') {
+          partiesSync.upsertLocal({ ...party, proCustomerProfileId: docId });
+        }
+      }
     } catch {}
   },
 
@@ -1561,12 +1577,40 @@ window.AppCustomerDB = {
 
   async syncAllPartiesToCustomerDB(partiesList, onProgress) {
     if (!customerDb) throw new Error('ProCustomer DB not initialized');
+    const col = customerDb.collection('customer_profiles');
     const valid = (Array.isArray(partiesList) ? partiesList : []).filter((p) => {
       if (!p || !p.id) return false;
       const ph = _normPhone10(p.phone || p.phone10 || '');
       const nm = String(p.name || '').trim();
       return ph.length === 10 && nm.length > 0;
     });
+
+    // Map existing customer_profiles by phone10 so we update existing accounts & remove duplicate main_... docs
+    const primaryByPhone = new Map();
+    const dupIdsToDelete = [];
+    try {
+      const exSnap = await col.get();
+      const byPhone = new Map();
+      exSnap.docs.forEach(d => {
+        const data = d.data() || {};
+        const ph = _normPhone10(data.phone10 || data.phone || '');
+        if (!ph) return;
+        if (!byPhone.has(ph)) byPhone.set(ph, []);
+        byPhone.get(ph).push({ id: d.id, data });
+      });
+      byPhone.forEach((docs, ph) => {
+        docs.sort((a, b) => {
+          const aAuth = (!a.id.startsWith('main_') || a.data.password || a.data.passwordHash || a.data.pin) ? 1 : 0;
+          const bAuth = (!b.id.startsWith('main_') || b.data.password || b.data.passwordHash || b.data.pin) ? 1 : 0;
+          return bAuth - aAuth;
+        });
+        primaryByPhone.set(ph, docs[0].id);
+        docs.slice(1).forEach(d => {
+          if (d.id.startsWith('main_')) dupIdsToDelete.push(d.id);
+        });
+      });
+    } catch {}
+
     const total = valid.length;
     let done = 0;
     const CHUNK = 350;
@@ -1579,8 +1623,11 @@ window.AppCustomerDB = {
         const flatNo = String(p.flatNo || '').trim().toUpperCase();
         const area = String(p.area || '').trim().toUpperCase();
         const address = String(p.address || [flatNo, area].filter(Boolean).join(', ')).trim().toUpperCase();
-        const docId = p.proCustomerProfileId ? String(p.proCustomerProfileId) : ('main_' + p.id);
-        batch.set(customerDb.collection('customer_profiles').doc(docId), {
+        const docId = p.proCustomerProfileId
+          ? String(p.proCustomerProfileId)
+          : (primaryByPhone.get(phone10) || ('main_' + p.id));
+        primaryByPhone.set(phone10, docId);
+        batch.set(col.doc(docId), {
           mainPartyId: p.id,
           phone10,
           name,
@@ -1597,7 +1644,14 @@ window.AppCustomerDB = {
       done += slice.length;
       if (typeof onProgress === 'function') onProgress(done, total);
     }
-    return { synced: done, total };
+
+    // Remove any duplicate main_... profiles in ProCustomer
+    for (let i = 0; i < dupIdsToDelete.length; i += CHUNK) {
+      const batch = customerDb.batch();
+      dupIdsToDelete.slice(i, i + CHUNK).forEach(did => batch.delete(col.doc(did)));
+      await batch.commit();
+    }
+    return { synced: done, total, duplicatesRemoved: dupIdsToDelete.length };
   },
 
   syncOrder(txn) {

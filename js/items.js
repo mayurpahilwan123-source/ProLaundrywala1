@@ -280,6 +280,127 @@
       .cm-mini.star { border-color: #FCD34D; background: #FEF3C7; color: #B45309; }
       .cm-mini.star.on { background: #F59E0B; border-color: #F59E0B; color: #fff; }
       .cm-mini.del { border-color: #FECACA; background: #FEF2F2; color: #DC2626; }
+      .items-import-btn.club-btn {
+        border-color: #0D2B4E; background: #FFFFFF; color: #0D2B4E;
+      }
+
+      /* Club / Merge Items Modal */
+      .icm-bg {
+        position: fixed; inset: 0; background: rgba(6,44,84,0.52);
+        display: flex; align-items: center; justify-content: center;
+        z-index: 10040; padding: 14px;
+      }
+      .icm-modal {
+        width: 100%; max-width: 395px; max-height: 90vh;
+        display: flex; flex-direction: column; background: #fff;
+        border-radius: 18px; overflow: hidden;
+        box-shadow: 0 20px 44px rgba(6,44,84,0.26);
+      }
+      .icm-head {
+        padding: 15px 16px 12px; border-bottom: 1px solid var(--brand-border, #DCECEF);
+        display: flex; justify-content: space-between; align-items: flex-start; gap: 8px;
+      }
+      .icm-head h4 { margin: 0; font-size: 15.5px; color: var(--brand-navy, #062C54); font-weight: 700; }
+      .icm-sub { font-size: 11.5px; color: #475569; font-weight: 600; margin-top: 3px; }
+      .icm-x { border: none; background: none; font-size: 19px; color: #64748b; cursor: pointer; padding: 0 2px; line-height: 1; }
+      .icm-scroll { padding: 14px 16px; overflow-y: auto; flex: 1; }
+      .icm-foot { padding: 11px 16px 14px; border-top: 1px solid var(--brand-border, #DCECEF); background: #fff; }
+      .icm-inp {
+        width: 100%; height: 40px; padding: 0 12px; border-radius: 10px;
+        border: 1.5px solid #cbd5e1; font-family: inherit; font-size: 13.5px;
+        box-sizing: border-box; color: var(--brand-navy, #062C54); background: #fff;
+      }
+      .icm-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 10px; }
+      .icm-tab {
+        height: 35px; border-radius: 9px; border: 1.5px solid #DCECEF;
+        background: #F8FCFD; color: #0D2B4E; font-family: inherit;
+        font-size: 12px; font-weight: 700; cursor: pointer;
+      }
+      .icm-tab.active { background: #0D2B4E; border-color: #0D2B4E; color: #FFFFFF; }
+      .icm-flt-bar {
+        display: flex; gap: 5px; overflow-x: auto; padding-bottom: 4px; margin-bottom: 7px;
+        scrollbar-width: none; -ms-overflow-style: none;
+      }
+      .icm-flt-bar::-webkit-scrollbar { display: none; }
+      .icm-flt-chip {
+        border: 1px solid #CBD5E1; background: #F8FAFC; color: #334155;
+        border-radius: 999px; padding: 4px 10px; font-family: inherit;
+        font-size: 10.5px; font-weight: 700; white-space: nowrap; cursor: pointer; flex-shrink: 0;
+      }
+      .icm-flt-chip.active { background: #0D2B4E; border-color: #0D2B4E; color: #FFFFFF; }
+      .icm-qbar {
+        display: flex; align-items: center; justify-content: space-between; gap: 6px;
+        padding: 7px 9px; margin-bottom: 9px; border-radius: 10px;
+        background: #F1F7F9; border: 1px solid #DCECEF; flex-wrap: wrap;
+      }
+      .icm-qbar-btns { display: flex; gap: 5px; flex-wrap: wrap; }
+      .icm-qbtn {
+        border: 1px solid #99E1EC; background: #FFFFFF; color: #0D2B4E;
+        border-radius: 7px; padding: 4px 8px; font-family: inherit;
+        font-size: 10.5px; font-weight: 700; cursor: pointer; white-space: nowrap;
+      }
+      .icm-qbtn:active { transform: scale(0.96); background: #E0F7FA; }
+      .icm-card {
+        border: 1.5px solid #DCECEF; border-radius: 12px; padding: 10px 11px;
+        margin-bottom: 9px; background: #FFFFFF; transition: border-color 0.14s ease, background 0.14s ease;
+      }
+      .icm-card.is-bulk-on { border-color: #0088A3; background: #F7FCFD; }
+      .icm-card.is-warn { border-color: #FDBA74; }
+      .icm-card.is-warn.is-bulk-on { border-color: #EA580C; background: #FFFBF5; }
+      .icm-card-head {
+        display: flex; justify-content: space-between; align-items: center; gap: 6px;
+        margin-bottom: 7px; cursor: pointer;
+      }
+      .icm-card-head-l { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+      .icm-card-head input[type="checkbox"] {
+        width: 17px; height: 17px; accent-color: #0088A3; flex-shrink: 0; pointer-events: none;
+      }
+      .icm-badge {
+        font-size: 9.5px; font-weight: 700; padding: 2px 8px; border-radius: 999px;
+        letter-spacing: 0.03em; white-space: nowrap;
+      }
+      .icm-badge.exact { background: #E0F2FE; color: #0369A1; }
+      .icm-badge.code { background: #DCFCE7; color: #15803D; }
+      .icm-badge.typo { background: #FEF3C7; color: #B45309; }
+      .icm-badge.warn { background: #FFE4E6; color: #BE123C; border: 1px solid #FDA4AF; }
+      .icm-row {
+        display: flex; justify-content: space-between; align-items: center; gap: 8px;
+        padding: 6px 4px; border-top: 1px dashed #E6EEF5; font-size: 12px;
+        cursor: pointer; border-radius: 7px;
+      }
+      .icm-row.is-off { opacity: 0.45; }
+      .icm-row input[type="checkbox"] {
+        width: 16px; height: 16px; accent-color: #0D2B4E; flex-shrink: 0; pointer-events: none;
+      }
+      .icm-acts { display: grid; grid-template-columns: 0.85fr 0.85fr 1.35fr; gap: 6px; margin-top: 8px; }
+      .icm-btn {
+        height: 33px; border-radius: 9px; border: 1px solid #CBD5E1;
+        background: #F8FAFC; color: #475569; font-family: inherit;
+        font-size: 11px; font-weight: 700; cursor: pointer; white-space: nowrap; padding: 0 6px;
+      }
+      .icm-btn.fast { background: #16A34A; border-color: #16A34A; color: #FFFFFF; }
+      .icm-btn:active { transform: scale(0.97); }
+      .icm-pick-row {
+        display: flex; align-items: center; gap: 10px; padding: 9px 10px;
+        border: 1px solid #E6EEF5; border-radius: 11px; margin-bottom: 7px;
+        background: #FFFFFF; cursor: pointer;
+      }
+      .icm-pick-row.selected { border-color: #0088A3; background: #F0FAFB; }
+      .icm-pick-row input[type="checkbox"] { width: 18px; height: 18px; accent-color: #0D2B4E; flex-shrink: 0; pointer-events: none; }
+      .icm-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 7px; }
+      .icm-chip {
+        border: 1px solid #CBD5E1; background: #F8FAFC; color: #0D2B4E;
+        border-radius: 999px; padding: 4px 10px; font-family: inherit;
+        font-size: 11px; font-weight: 600; cursor: pointer;
+      }
+      .icm-chip.active { background: #0D2B4E; border-color: #0D2B4E; color: #FFFFFF; }
+      .icm-summary {
+        background: #FFFBEB; border: 1px solid #FDE68A; border-radius: 11px;
+        padding: 9px 11px; font-size: 11.5px; color: #92400E; line-height: 1.45; margin-top: 8px;
+      }
+      .icm-prog { font-size: 11.5px; font-weight: 700; color: #0088A3; text-align: center; margin-bottom: 6px; }
+      .icm-field { margin-bottom: 12px; }
+      .icm-field label { display: block; font-size: 12px; font-weight: 600; color: #475569; margin-bottom: 5px; }
     `;
     document.head.appendChild(s);
   }
@@ -293,11 +414,13 @@
       bar.innerHTML = `
         <span class="items-count-pill" id="items-count-pill">0 Items</span>
         <div class="items-top-actions owner-only">
+          <button type="button" class="items-import-btn club-btn" id="items-club-btn">⇄ Club</button>
           <button type="button" class="items-import-btn cat-btn" id="items-cats-btn">⚙ Categories</button>
           <button type="button" class="items-import-btn" id="items-import-btn">↑ Import CSV</button>
         </div>
       `;
       container.before(bar);
+      bar.querySelector('#items-club-btn').onclick = () => openClubItemsModal();
       bar.querySelector('#items-cats-btn').onclick = () => openManageCategoriesModal();
       bar.querySelector('#items-import-btn').onclick = () => {
         if (window.AppActions) AppActions.trigger('import-items');
@@ -346,6 +469,907 @@
           </div>
         </article>`;
     }).join('');
+  }
+
+  const ITEM_CLUB_IGNORED_KEY = 'avm_item_club_ignored_v1';
+
+  function loadIgnoredItemClubKeys() {
+    try {
+      const arr = JSON.parse(localStorage.getItem(ITEM_CLUB_IGNORED_KEY) || '[]');
+      return new Set(Array.isArray(arr) ? arr : []);
+    } catch {
+      return new Set();
+    }
+  }
+  function saveIgnoredItemClubKeys(set) {
+    try { localStorage.setItem(ITEM_CLUB_IGNORED_KEY, JSON.stringify(Array.from(set).slice(-300))); } catch {}
+  }
+  function itemGroupKey(ids) {
+    return ids.slice().sort().join('|');
+  }
+  function normItemNameClean(name) {
+    return caps(name || '')
+      .replace(/[^A-Z0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+  function itemLevenshteinBounded(a, b, maxDist) {
+    const la = a.length, lb = b.length;
+    if (Math.abs(la - lb) > maxDist) return maxDist + 1;
+    if (a === b) return 0;
+    let prev = new Array(lb + 1);
+    let curr = new Array(lb + 1);
+    for (let j = 0; j <= lb; j++) prev[j] = j;
+    for (let i = 1; i <= la; i++) {
+      curr[0] = i;
+      let rowMin = i;
+      const ca = a.charCodeAt(i - 1);
+      for (let j = 1; j <= lb; j++) {
+        const cost = ca === b.charCodeAt(j - 1) ? 0 : 1;
+        const val = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+        curr[j] = val;
+        if (val < rowMin) rowMin = val;
+      }
+      if (rowMin > maxDist) return maxDist + 1;
+      const tmp = prev; prev = curr; curr = tmp;
+    }
+    return prev[lb];
+  }
+  function round2Item(n) {
+    return Math.round((Number(n) || 0) * 100) / 100;
+  }
+
+  function checkItemPairSimilarity(a, b) {
+    if (a.code && b.code && a.code === b.code) {
+      return { match: true, reason: 'SAME CODE', cls: 'code', priority: 3 };
+    }
+    if (!a.clean || !b.clean) return { match: false };
+    if (a.compact === b.compact) {
+      return { match: true, reason: 'EXACT NAME', cls: 'exact', priority: 2 };
+    }
+    // Never treat numbered distinct variants (e.g. "BLANKET 1" vs "BLANKET 2") as typos
+    const aNoNum = a.compact.replace(/\d+$/, '');
+    const bNoNum = b.compact.replace(/\d+$/, '');
+    if (aNoNum === bNoNum && a.compact !== b.compact) return { match: false };
+
+    const maxLen = Math.max(a.compact.length, b.compact.length);
+    if (maxLen < 4) return { match: false };
+    const allowedDist = maxLen >= 8 ? 2 : 1;
+    const dist = itemLevenshteinBounded(a.compact, b.compact, allowedDist);
+    const sim = 1 - (dist / maxLen);
+    if (dist <= allowedDist && sim >= 0.80) {
+      return { match: true, reason: 'TYPO / SIMILAR', cls: 'typo', priority: 1 };
+    }
+    return { match: false };
+  }
+
+  function findSimilarItemGroups(allItems, ignoredKeys) {
+    const n = allItems.length;
+    if (n < 2) return [];
+
+    const meta = allItems.map((it, idx) => {
+      const clean = normItemNameClean(it.name);
+      const compact = clean.replace(/\s+/g, '');
+      const words = clean ? clean.split(' ') : [];
+      return {
+        idx,
+        item: it,
+        code: caps(it.code || '').trim(),
+        cat: caps(it.category || 'OTHER').trim(),
+        price: round2Item(it.price || 0),
+        clean,
+        compact,
+        words
+      };
+    });
+
+    const buckets = new Map();
+    const addBucket = (k, idx) => {
+      if (!k) return;
+      let arr = buckets.get(k);
+      if (!arr) { arr = []; buckets.set(k, arr); }
+      arr.push(idx);
+    };
+    meta.forEach((m, i) => {
+      if (m.code) addBucket('C:' + m.code, i);
+      if (m.compact) {
+        addBucket('N:' + m.compact, i);
+        if (m.words[0] && m.words[0].length >= 3) addBucket('W3:' + m.words[0].slice(0, 3), i);
+        if (m.compact.length >= 4) addBucket('S3:' + m.compact.slice(-3), i);
+      }
+    });
+
+    const parent = Array.from({ length: n }, (_, i) => i);
+    const find = (x) => {
+      while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; }
+      return x;
+    };
+    const union = (x, y) => {
+      const rx = find(x), ry = find(y);
+      if (rx !== ry) parent[rx] = ry;
+    };
+
+    const checkedPairs = new Set();
+    const rootReason = new Map();
+
+    buckets.forEach((idxs, bKey) => {
+      const maxB = (bKey.startsWith('C:') || bKey.startsWith('N:')) ? 400 : 180;
+      if (idxs.length < 2 || idxs.length > maxB) return;
+      for (let a = 0; a < idxs.length; a++) {
+        for (let b = a + 1; b < idxs.length; b++) {
+          const i = idxs[a], j = idxs[b];
+          const pk = i < j ? (i * n + j) : (j * n + i);
+          if (checkedPairs.has(pk)) continue;
+          checkedPairs.add(pk);
+          const res = checkItemPairSimilarity(meta[i], meta[j]);
+          if (res.match) {
+            const ri = find(i), rj = find(j);
+            const prevI = rootReason.get(ri);
+            const prevJ = rootReason.get(rj);
+            union(i, j);
+            const nr = find(i);
+            let best = res;
+            if (prevI && prevI.priority > best.priority) best = prevI;
+            if (prevJ && prevJ.priority > best.priority) best = prevJ;
+            rootReason.set(nr, best);
+          }
+        }
+      }
+    });
+
+    const groupsMap = new Map();
+    for (let i = 0; i < n; i++) {
+      const r = find(i);
+      let g = groupsMap.get(r);
+      if (!g) { g = []; groupsMap.set(r, g); }
+      g.push(meta[i].item);
+    }
+
+    const groups = [];
+    groupsMap.forEach((members, root) => {
+      if (members.length < 2) return;
+      const gKey = itemGroupKey(members.map(it => it.id));
+      if (ignoredKeys && ignoredKeys.has(gKey)) return;
+      const info = rootReason.get(root) || { reason: 'TYPO / SIMILAR', cls: 'typo', priority: 1 };
+      const distinctPrices = new Set(members.map(it => round2Item(it.price || 0)));
+      const distinctCats = new Set(members.map(it => caps(it.category || 'OTHER').trim()));
+      const hasDiffPrice = distinctPrices.size > 1;
+      const hasDiffCat = distinctCats.size > 1;
+      const isSafe = !hasDiffPrice && !hasDiffCat && (info.cls === 'exact' || info.cls === 'code');
+      groups.push({
+        key: gKey,
+        members,
+        reason: info.reason,
+        cls: info.cls,
+        priority: info.priority,
+        hasDiffPrice,
+        hasDiffCat,
+        isSafe
+      });
+    });
+
+    groups.sort((a, b) =>
+      (b.isSafe ? 1 : 0) - (a.isSafe ? 1 : 0) ||
+      b.priority - a.priority ||
+      b.members.length - a.members.length ||
+      (a.members[0].name || '').localeCompare(b.members[0].name || '')
+    );
+    return groups;
+  }
+
+  function pickPrimaryItem(members) {
+    return members.slice().sort((a, b) => {
+      const pinDiff = (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0);
+      if (pinDiff !== 0) return pinDiff;
+      const codeDiff = (caps(b.code || '').trim() ? 1 : 0) - (caps(a.code || '').trim() ? 1 : 0);
+      if (codeDiff !== 0) return codeDiff;
+      const priceDiff = (Number(b.price || 0) > 0 ? 1 : 0) - (Number(a.price || 0) > 0 ? 1 : 0);
+      if (priceDiff !== 0) return priceDiff;
+      return String(b.name || '').trim().length - String(a.name || '').trim().length;
+    })[0];
+  }
+
+  function computeMergedItemFields(members, override = null) {
+    const primary = pickPrimaryItem(members);
+    const dups = members.filter(it => it.id !== primary.id);
+
+    if (override) {
+      return {
+        primary,
+        dups,
+        name: caps(override.name || primary.name || '').trim(),
+        price: Math.max(0, round2Item(override.price != null ? override.price : primary.price)),
+        category: caps(override.category || primary.category || 'OTHER').trim(),
+        code: caps(override.code != null ? override.code : (primary.code || '')).trim(),
+        pinned: Boolean(override.pinned)
+      };
+    }
+
+    const sortedNames = members
+      .map(it => caps(it.name || '').replace(/\s+/g, ' ').trim())
+      .filter(Boolean)
+      .sort((a, b) => b.length - a.length);
+    const mName = sortedNames[0] || caps(primary.name || '').trim();
+    const nonZeroPrice = members.map(it => round2Item(it.price || 0)).find(p => p > 0);
+    const mPrice = round2Item(primary.price || 0) > 0 ? round2Item(primary.price || 0) : (nonZeroPrice || 0);
+    const mCat = caps(primary.category || members.map(it => it.category).find(Boolean) || 'OTHER').trim();
+    const mCode = caps(primary.code || members.map(it => it.code).find(Boolean) || '').trim();
+    const mPinned = members.some(it => Boolean(it.pinned));
+
+    return { primary, dups, name: mName, price: mPrice, category: mCat, code: mCode, pinned: mPinned };
+  }
+
+  async function executeMergeItemGroups(groupSpecs, onProgress) {
+    if (!AppDB.requireOnline()) return null;
+    const specs = (groupSpecs || []).filter(s => s && Array.isArray(s.members) && s.members.length >= 2);
+    if (!specs.length) return { groupsMerged: 0, itemsRemoved: 0 };
+
+    const ops = [];
+    const dupIdsToDelete = [];
+    const updatedPrimaryItems = [];
+
+    specs.forEach(spec => {
+      const m = computeMergedItemFields(spec.members, spec.override || null);
+      if (!m.name) return;
+      const iData = {
+        name: m.name,
+        price: m.price,
+        category: m.category,
+        code: m.code,
+        pinned: m.pinned,
+        updatedAt: AppDB.serverTimestamp()
+      };
+      ops.push({ ref: AppDB.collections.items.doc(m.primary.id), data: iData });
+      updatedPrimaryItems.push({
+        ...m.primary,
+        name: m.name,
+        price: m.price,
+        category: m.category,
+        code: m.code,
+        pinned: m.pinned
+      });
+      m.dups.forEach(d => dupIdsToDelete.push(d.id));
+    });
+
+    // Commit updates using merge:true (never fails on stale cached docs)
+    let updDone = 0;
+    for (let i = 0; i < ops.length; i += 350) {
+      const chunk = ops.slice(i, i + 350);
+      const batch = AppDB.db.batch();
+      chunk.forEach(op => batch.set(op.ref, op.data, { merge: true }));
+      await batch.commit();
+      updDone += chunk.length;
+      if (typeof onProgress === 'function') onProgress(`Updating ${updDone} / ${ops.length} items...`);
+    }
+
+    // Delete merged duplicate items in clean batches
+    if (dupIdsToDelete.length) {
+      let delDone = 0;
+      for (let i = 0; i < dupIdsToDelete.length; i += 350) {
+        const chunk = dupIdsToDelete.slice(i, i + 350);
+        const batch = AppDB.db.batch();
+        chunk.forEach(did => batch.delete(AppDB.collections.items.doc(did)));
+        await batch.commit();
+        delDone += chunk.length;
+        if (typeof onProgress === 'function') onProgress(`Removing ${delDone} / ${dupIdsToDelete.length} duplicates...`);
+      }
+      // Single sync_deletes log update so other phones clear deleted items from IndexedDB too
+      try {
+        const sdRef = AppDB.collections.meta.doc('sync_deletes');
+        const sdDoc = await sdRef.get();
+        const prevLog = (sdDoc.exists && Array.isArray(sdDoc.data().log)) ? sdDoc.data().log : [];
+        const nowMs = Date.now();
+        const delSet = new Set(dupIdsToDelete);
+        const mergedLog = prevLog.filter(x => x && !(x.c === 'items' && delSet.has(x.id)));
+        dupIdsToDelete.forEach(did => mergedLog.push({ c: 'items', id: did, at: nowMs }));
+        sdRef.set({ log: mergedLog.slice(-160), updatedAt: AppDB.serverTimestamp() }, { merge: true }).catch(() => {});
+      } catch {}
+    }
+
+    // Update local cache immediately
+    const dupIdSet = new Set(dupIdsToDelete);
+    if (AppDB.itemsSync) {
+      dupIdsToDelete.forEach(did => AppDB.itemsSync.removeLocal(did));
+      updatedPrimaryItems.forEach(it => AppDB.itemsSync.upsertLocal(it));
+    } else {
+      const updById = new Map(updatedPrimaryItems.map(it => [it.id, it]));
+      window.AppItems = (window.AppItems || [])
+        .filter(it => !dupIdSet.has(it.id))
+        .map(it => updById.get(it.id) || it);
+    }
+
+    renderItems();
+    return { groupsMerged: specs.length, itemsRemoved: dupIdsToDelete.length };
+  }
+
+  function openClubItemsModal() {
+    const canManage = window.AppRoles
+      ? AppRoles.can('manageItems')
+      : (window.AppUser && window.AppUser.role === 'Owner');
+    if (!canManage) {
+      showToast('Permission denied');
+      return;
+    }
+
+    const selectedIds = new Set();
+    const ignoredKeys = loadIgnoredItemClubKeys();
+    let allItems = [];
+    let autoGroups = [];
+    const groupCheckedMap = new Map();
+    const bulkSelectedKeys = new Set();
+    let bulkInitialized = false;
+    let autoFilter = 'ALL'; // ALL | SAFE | WARN | TYPO
+    let autoSearchQ = '';
+    let searchQ = '';
+    let isMergingNow = false;
+    let progressMsg = '';
+
+    function refreshGroupsFromStore(resetDefaults = false) {
+      allItems = (window.AppItems || []).slice().sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+      autoGroups = findSimilarItemGroups(allItems, ignoredKeys);
+      const validKeys = new Set(autoGroups.map(g => g.key));
+      Array.from(bulkSelectedKeys).forEach(k => { if (!validKeys.has(k)) bulkSelectedKeys.delete(k); });
+      if (!bulkInitialized || resetDefaults) {
+        bulkInitialized = true;
+        bulkSelectedKeys.clear();
+        autoGroups.forEach(g => { if (g.isSafe) bulkSelectedKeys.add(g.key); });
+      }
+    }
+
+    refreshGroupsFromStore(true);
+    if (allItems.length < 2) {
+      showToast('Need at least 2 items to club');
+      return;
+    }
+
+    const getGroupCheckedSet = (grp) => {
+      if (!groupCheckedMap.has(grp.key)) {
+        groupCheckedMap.set(grp.key, new Set(grp.members.map(it => it.id)));
+      }
+      return groupCheckedMap.get(grp.key);
+    };
+
+    let step1Mode = autoGroups.length ? 'AUTO' : 'MANUAL';
+
+    const bg = document.createElement('div');
+    bg.className = 'icm-bg';
+    bg.innerHTML = `<div class="icm-modal" id="icm-box"></div>`;
+    document.body.appendChild(bg);
+    const close = () => { if (!isMergingNow) bg.remove(); };
+    bg.addEventListener('click', (e) => { if (e.target === bg) close(); });
+
+    function renderStep1() {
+      const box = bg.querySelector('#icm-box');
+      const modeTabsHtml = `
+        <div class="icm-tabs">
+          <button type="button" class="icm-tab ${step1Mode === 'AUTO' ? 'active' : ''}" id="icm-tab-auto">Auto (${autoGroups.length})</button>
+          <button type="button" class="icm-tab ${step1Mode === 'MANUAL' ? 'active' : ''}" id="icm-tab-manual">Manual Select</button>
+        </div>`;
+
+      if (step1Mode === 'AUTO') {
+        const safeCount = autoGroups.filter(g => g.isSafe).length;
+        const warnCount = autoGroups.filter(g => g.hasDiffPrice || g.hasDiffCat).length;
+        const typoCount = autoGroups.filter(g => g.cls === 'typo').length;
+
+        const aq = autoSearchQ.trim().toLowerCase();
+        const visibleGroups = autoGroups.filter(g => {
+          if (autoFilter === 'SAFE' && !g.isSafe) return false;
+          if (autoFilter === 'WARN' && !(g.hasDiffPrice || g.hasDiffCat)) return false;
+          if (autoFilter === 'TYPO' && g.cls !== 'typo') return false;
+          if (!aq) return true;
+          return g.members.some(it =>
+            (it.name || '').toLowerCase().includes(aq) ||
+            (it.category || '').toLowerCase().includes(aq) ||
+            (it.code || '').toLowerCase().includes(aq)
+          );
+        });
+
+        const readyBulkGroups = autoGroups.filter(g => {
+          if (!bulkSelectedKeys.has(g.key)) return false;
+          const chkSet = getGroupCheckedSet(g);
+          return g.members.filter(it => chkSet.has(it.id)).length >= 2;
+        });
+
+        const filterChipsHtml = autoGroups.length ? `
+          <div class="icm-flt-bar" id="icm-flt-bar">
+            <button type="button" class="icm-flt-chip ${autoFilter === 'ALL' ? 'active' : ''}" data-af="ALL">All (${autoGroups.length})</button>
+            <button type="button" class="icm-flt-chip ${autoFilter === 'SAFE' ? 'active' : ''}" data-af="SAFE">Safe Exact (${safeCount})</button>
+            <button type="button" class="icm-flt-chip ${autoFilter === 'WARN' ? 'active' : ''}" data-af="WARN">⚠ Diff Price/Cat (${warnCount})</button>
+            <button type="button" class="icm-flt-chip ${autoFilter === 'TYPO' ? 'active' : ''}" data-af="TYPO">Typos (${typoCount})</button>
+          </div>
+          <input type="search" id="icm-auto-search" class="icm-inp" placeholder="Search duplicate items..." value="${esc(autoSearchQ)}" style="height:37px;font-size:12.5px;margin-bottom:8px;" />
+          <div class="icm-qbar">
+            <span style="font-size:11px;font-weight:700;color:#0D2B4E;">${readyBulkGroups.length} group${readyBulkGroups.length === 1 ? '' : 's'} checked</span>
+            <div class="icm-qbar-btns">
+              <button type="button" class="icm-qbtn" id="icm-sel-safe">Select Safe (${safeCount})</button>
+              <button type="button" class="icm-qbtn" id="icm-sel-vis">Select Shown</button>
+              <button type="button" class="icm-qbtn" id="icm-sel-none">Clear</button>
+            </div>
+          </div>` : '';
+
+        const bodyHtml = visibleGroups.length
+          ? visibleGroups.map(grp => {
+              const gIdx = autoGroups.indexOf(grp);
+              const chkSet = getGroupCheckedSet(grp);
+              const selCnt = grp.members.filter(it => chkSet.has(it.id)).length;
+              const isBulkOn = bulkSelectedKeys.has(grp.key) && selCnt >= 2;
+              const isWarn = grp.hasDiffPrice || grp.hasDiffCat;
+              const warnLabels = [];
+              if (grp.hasDiffPrice) warnLabels.push('DIFF PRICE');
+              if (grp.hasDiffCat) warnLabels.push('DIFF CAT');
+              const multiHint = grp.members.length > 2
+                ? `<div style="font-size:10.5px;color:#0088A3;font-weight:600;margin-bottom:5px;">Tap items below to pick which ones club together</div>`
+                : '';
+              return `
+              <div class="icm-card ${isBulkOn ? 'is-bulk-on' : ''} ${isWarn ? 'is-warn' : ''}">
+                <div class="icm-card-head" data-bulk-tog="${gIdx}">
+                  <div class="icm-card-head-l">
+                    <input type="checkbox" ${isBulkOn ? 'checked' : ''} />
+                    <span class="icm-badge ${grp.cls}">${esc(grp.reason)}</span>
+                    ${warnLabels.length ? `<span class="icm-badge warn">⚠ ${esc(warnLabels.join(' • '))}</span>` : ''}
+                  </div>
+                  <span style="font-size:10.5px;color:#64748B;font-weight:600;white-space:nowrap;">${selCnt}/${grp.members.length}</span>
+                </div>
+                ${multiHint}
+                ${grp.members.map(it => {
+                  const isChk = chkSet.has(it.id);
+                  const sub = [caps(it.category || 'OTHER'), it.code ? caps(it.code) : ''].filter(Boolean).join(' • ');
+                  return `
+                    <div class="icm-row ${isChk ? '' : 'is-off'}" data-sug-g="${gIdx}" data-sug-id="${esc(it.id)}">
+                      <input type="checkbox" ${isChk ? 'checked' : ''} />
+                      <div style="min-width:0;flex:1;">
+                        <div style="font-weight:700;color:#0D2B4E;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${it.pinned ? '★ ' : ''}${esc(caps(it.name))}</div>
+                        <div style="font-size:10.5px;color:#64748B;">${esc(sub)}</div>
+                      </div>
+                      <span style="font-size:12px;font-weight:700;color:#0D2B4E;white-space:nowrap;">₹ ${round2Item(it.price || 0)}</span>
+                    </div>`;
+                }).join('')}
+                <div class="icm-acts">
+                  <button type="button" class="icm-btn" data-sug-ign="${gIdx}" ${isMergingNow ? 'disabled' : ''}>Ignore</button>
+                  <button type="button" class="icm-btn" data-sug-rev="${gIdx}" ${(selCnt < 2 || isMergingNow) ? 'disabled style="opacity:0.45;"' : ''}>Edit ›</button>
+                  <button type="button" class="icm-btn fast" data-sug-fast="${gIdx}" ${(selCnt < 2 || isMergingNow) ? 'disabled style="opacity:0.45;"' : ''}>✓ 1-Tap Club</button>
+                </div>
+              </div>`;
+            }).join('')
+          : `<div style="text-align:center;color:#64748B;padding:24px 10px;font-size:12.5px;">
+               <div style="font-weight:700;color:#0D2B4E;margin-bottom:4px;">${autoGroups.length ? 'No groups in this filter' : 'No duplicate items found!'}</div>
+               <div>${autoGroups.length ? 'Try switching filter or clearing search.' : 'All rate-list items look distinct, or use Manual Select.'}</div>
+             </div>`;
+
+        const resetIgnoredHtml = ignoredKeys.size > 0
+          ? `<div style="text-align:center;margin-top:6px;"><button type="button" id="icm-reset-ign" style="background:none;border:none;color:#0088A3;font-family:inherit;font-size:11.5px;font-weight:700;cursor:pointer;text-decoration:underline;">Show ${ignoredKeys.size} ignored suggestion${ignoredKeys.size === 1 ? '' : 's'}</button></div>`
+          : '';
+
+        const prevAutoFocus = document.activeElement && document.activeElement.id === 'icm-auto-search';
+        const prevPos = prevAutoFocus ? document.activeElement.selectionStart : null;
+        const bulkDisabled = readyBulkGroups.length === 0 || isMergingNow;
+
+        box.innerHTML = `
+          <div class="icm-head">
+            <div>
+              <h4>Club / Merge Items</h4>
+              <div class="icm-sub">Tick duplicate items to bulk club, or tap 1-Tap Club</div>
+            </div>
+            <button type="button" class="icm-x" id="icm-x">✕</button>
+          </div>
+          <div class="icm-scroll">
+            ${modeTabsHtml}
+            ${filterChipsHtml}
+            ${bodyHtml}
+            ${resetIgnoredHtml}
+          </div>
+          <div class="icm-foot">
+            ${progressMsg ? `<div class="icm-prog">${esc(progressMsg)}</div>` : ''}
+            <div class="mod-actions" style="margin-top:0;">
+              <button type="button" class="btn-danger" id="icm-cancel" style="border-color:#cbd5e1;color:#475569;flex:0.65;" ${isMergingNow ? 'disabled' : ''}>Close</button>
+              <button type="button" class="btn-primary" id="icm-bulk-run" style="flex:1.5;${bulkDisabled ? 'opacity:0.5;' : ''}" ${bulkDisabled ? 'disabled' : ''}>
+                ${isMergingNow ? 'Clubbing...' : `Bulk Club ${readyBulkGroups.length} Group${readyBulkGroups.length === 1 ? '' : 's'}`}
+              </button>
+            </div>
+          </div>
+        `;
+
+        box.querySelector('#icm-x').onclick = close;
+        box.querySelector('#icm-cancel').onclick = close;
+        box.querySelector('#icm-tab-manual').onclick = () => { if (!isMergingNow) { step1Mode = 'MANUAL'; renderStep1(); } };
+
+        const fltBar = box.querySelector('#icm-flt-bar');
+        if (fltBar) {
+          fltBar.onclick = (e) => {
+            const b = e.target.closest('.icm-flt-chip');
+            if (!b || isMergingNow) return;
+            autoFilter = b.dataset.af;
+            renderStep1();
+          };
+        }
+        const aSearch = box.querySelector('#icm-auto-search');
+        if (aSearch) {
+          aSearch.oninput = () => { autoSearchQ = aSearch.value; renderStep1(); };
+          if (prevAutoFocus) {
+            aSearch.focus();
+            try { if (typeof prevPos === 'number') aSearch.setSelectionRange(prevPos, prevPos); } catch {}
+          }
+        }
+        const selSafe = box.querySelector('#icm-sel-safe');
+        if (selSafe) {
+          selSafe.onclick = () => {
+            if (isMergingNow) return;
+            bulkSelectedKeys.clear();
+            autoGroups.forEach(g => { if (g.isSafe) bulkSelectedKeys.add(g.key); });
+            renderStep1();
+          };
+        }
+        const selVis = box.querySelector('#icm-sel-vis');
+        if (selVis) {
+          selVis.onclick = () => {
+            if (isMergingNow) return;
+            visibleGroups.forEach(g => bulkSelectedKeys.add(g.key));
+            renderStep1();
+          };
+        }
+        const selNone = box.querySelector('#icm-sel-none');
+        if (selNone) {
+          selNone.onclick = () => {
+            if (isMergingNow) return;
+            bulkSelectedKeys.clear();
+            renderStep1();
+          };
+        }
+
+        box.querySelectorAll('[data-bulk-tog]').forEach(head => {
+          head.onclick = () => {
+            if (isMergingNow) return;
+            const grp = autoGroups[Number(head.dataset.bulkTog)];
+            if (!grp) return;
+            if (bulkSelectedKeys.has(grp.key)) bulkSelectedKeys.delete(grp.key);
+            else bulkSelectedKeys.add(grp.key);
+            renderStep1();
+          };
+        });
+
+        box.querySelectorAll('[data-sug-ign]').forEach(btn => {
+          btn.onclick = () => {
+            if (isMergingNow) return;
+            const grp = autoGroups[Number(btn.dataset.sugIgn)];
+            if (!grp) return;
+            ignoredKeys.add(grp.key);
+            bulkSelectedKeys.delete(grp.key);
+            saveIgnoredItemClubKeys(ignoredKeys);
+            autoGroups = autoGroups.filter(g => g.key !== grp.key);
+            renderStep1();
+          };
+        });
+
+        box.querySelectorAll('.icm-row[data-sug-id]').forEach(row => {
+          row.onclick = () => {
+            if (isMergingNow) return;
+            const grp = autoGroups[Number(row.dataset.sugG)];
+            if (!grp) return;
+            const iid = row.dataset.sugId;
+            const chkSet = getGroupCheckedSet(grp);
+            if (chkSet.has(iid)) chkSet.delete(iid);
+            else chkSet.add(iid);
+            if (grp.members.filter(it => chkSet.has(it.id)).length < 2) {
+              bulkSelectedKeys.delete(grp.key);
+            }
+            renderStep1();
+          };
+        });
+
+        box.querySelectorAll('[data-sug-rev]').forEach(btn => {
+          btn.onclick = () => {
+            if (isMergingNow) return;
+            const grp = autoGroups[Number(btn.dataset.sugRev)];
+            if (!grp) return;
+            const chkSet = getGroupCheckedSet(grp);
+            const picked = grp.members.filter(it => chkSet.has(it.id));
+            if (picked.length < 2) { showToast('Select at least 2 items to club'); return; }
+            selectedIds.clear();
+            picked.forEach(it => selectedIds.add(it.id));
+            renderStep2(true);
+          };
+        });
+
+        box.querySelectorAll('[data-sug-fast]').forEach(btn => {
+          btn.onclick = async () => {
+            if (isMergingNow || !AppDB.requireOnline()) return;
+            const grp = autoGroups[Number(btn.dataset.sugFast)];
+            if (!grp) return;
+            const chkSet = getGroupCheckedSet(grp);
+            const picked = grp.members.filter(it => chkSet.has(it.id));
+            if (picked.length < 2) { showToast('Select at least 2 items to club'); return; }
+            if (grp.hasDiffPrice || grp.hasDiffCat) {
+              const m = computeMergedItemFields(picked);
+              if (!confirm(`These items have different price/category. Merge into "${m.name}" (₹ ${m.price}, ${m.category})?`)) return;
+            }
+            isMergingNow = true;
+            progressMsg = 'Clubbing items...';
+            renderStep1();
+            try {
+              const res = await executeMergeItemGroups([{ members: picked }], (msg) => {
+                progressMsg = msg;
+                const pl = box.querySelector('.icm-prog');
+                if (pl) pl.textContent = msg;
+              });
+              isMergingNow = false;
+              progressMsg = '';
+              if (!res) { renderStep1(); return; }
+              refreshGroupsFromStore(false);
+              showToast(`Clubbed ${picked.length} items into 1`);
+              renderStep1();
+            } catch (err) {
+              console.error('[ItemClub1Tap] failed:', err);
+              isMergingNow = false;
+              const reason = (err && (err.code || err.message)) ? String(err.code || err.message).slice(0, 75) : 'unknown error';
+              progressMsg = `Error: ${reason}`;
+              showToast(`Merge failed: ${reason}`);
+              renderStep1();
+            }
+          };
+        });
+
+        const bulkBtn = box.querySelector('#icm-bulk-run');
+        if (bulkBtn) {
+          bulkBtn.onclick = async () => {
+            if (isMergingNow || !readyBulkGroups.length || !AppDB.requireOnline()) return;
+            const specs = readyBulkGroups.map(g => {
+              const chkSet = getGroupCheckedSet(g);
+              return { members: g.members.filter(it => chkSet.has(it.id)), hasWarn: (g.hasDiffPrice || g.hasDiffCat) };
+            }).filter(s => s.members.length >= 2);
+            if (!specs.length) return;
+
+            const totalDupRemove = specs.reduce((s, x) => s + (x.members.length - 1), 0);
+            const warnCnt = specs.filter(s => s.hasWarn).length;
+            const warnLine = warnCnt ? `\n⚠ Includes ${warnCnt} group(s) with different price or category.` : '';
+            if (!confirm(`Club ${specs.length} selected item group(s)?\n• ${totalDupRemove} duplicate rate-list item(s) will be removed.\n• Existing past bills are NOT altered.${warnLine}`)) return;
+
+            isMergingNow = true;
+            progressMsg = 'Starting bulk club...';
+            renderStep1();
+            try {
+              const res = await executeMergeItemGroups(specs, (msg) => {
+                progressMsg = msg;
+                const pl = box.querySelector('.icm-prog');
+                if (pl) pl.textContent = msg;
+              });
+              isMergingNow = false;
+              progressMsg = '';
+              if (!res) { renderStep1(); return; }
+              refreshGroupsFromStore(false);
+              showToast(`Clubbed ${res.groupsMerged} group(s) & removed ${res.itemsRemoved} duplicates!`);
+              renderStep1();
+            } catch (err) {
+              console.error('[ItemBulkClub] failed:', err);
+              isMergingNow = false;
+              const reason = (err && (err.code || err.message)) ? String(err.code || err.message).slice(0, 75) : 'unknown error';
+              progressMsg = `Error: ${reason}`;
+              showToast(`Bulk merge failed: ${reason}`);
+              renderStep1();
+            }
+          };
+        }
+
+        const rstBtn = box.querySelector('#icm-reset-ign');
+        if (rstBtn) {
+          rstBtn.onclick = () => {
+            if (isMergingNow) return;
+            ignoredKeys.clear();
+            saveIgnoredItemClubKeys(ignoredKeys);
+            refreshGroupsFromStore(false);
+            renderStep1();
+          };
+        }
+        return;
+      }
+
+      const q = searchQ.trim().toLowerCase();
+      const filtered = allItems.filter(it => !q ||
+        (it.name || '').toLowerCase().includes(q) ||
+        (it.category || '').toLowerCase().includes(q) ||
+        (it.code || '').toLowerCase().includes(q));
+      const ordered = q ? filtered : [
+        ...filtered.filter(it => selectedIds.has(it.id)),
+        ...filtered.filter(it => !selectedIds.has(it.id))
+      ];
+
+      box.innerHTML = `
+        <div class="icm-head">
+          <div>
+            <h4>Club / Merge Items</h4>
+            <div class="icm-sub">Select 2 or more duplicate items to merge into 1</div>
+          </div>
+          <button type="button" class="icm-x" id="icm-x">✕</button>
+        </div>
+        <div class="icm-scroll">
+          ${modeTabsHtml}
+          <input type="search" id="icm-search" class="icm-inp" placeholder="Search item name, category or code..." value="${esc(searchQ)}" style="margin-bottom:10px;" />
+          <div>
+            ${ordered.length ? ordered.map(it => {
+              const sel = selectedIds.has(it.id);
+              const sub = [caps(it.category || 'OTHER'), it.code ? caps(it.code) : ''].filter(Boolean).join(' • ');
+              return `
+                <div class="icm-pick-row ${sel ? 'selected' : ''}" data-iid="${esc(it.id)}">
+                  <input type="checkbox" ${sel ? 'checked' : ''} />
+                  <div style="min-width:0;flex:1;">
+                    <div style="font-size:13px;font-weight:700;color:#0D2B4E;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(caps(it.name))}</div>
+                    <div style="font-size:11px;color:#64748B;margin-top:1px;">${esc(sub)}</div>
+                  </div>
+                  <span style="font-size:12px;font-weight:700;color:#0D2B4E;white-space:nowrap;">₹ ${round2Item(it.price || 0)}</span>
+                </div>`;
+            }).join('') : '<div style="text-align:center;color:#64748B;padding:16px 0;font-size:12.5px;">No matching items</div>'}
+          </div>
+        </div>
+        <div class="icm-foot">
+          <div class="mod-actions" style="margin-top:0;">
+            <button type="button" class="btn-danger" id="icm-cancel" style="border-color:#cbd5e1;color:#475569;">Cancel</button>
+            <button type="button" class="btn-primary" id="icm-next" ${selectedIds.size < 2 ? 'disabled style="opacity:0.5;"' : ''}>Next (${selectedIds.size} selected) ›</button>
+          </div>
+        </div>
+      `;
+
+      box.querySelector('#icm-x').onclick = close;
+      box.querySelector('#icm-cancel').onclick = close;
+      box.querySelector('#icm-tab-auto').onclick = () => { step1Mode = 'AUTO'; renderStep1(); };
+      const sInp = box.querySelector('#icm-search');
+      sInp.oninput = () => {
+        searchQ = sInp.value;
+        const pos = sInp.selectionStart;
+        renderStep1();
+        const nextInp = bg.querySelector('#icm-search');
+        if (nextInp) { nextInp.focus(); try { nextInp.setSelectionRange(pos, pos); } catch {} }
+      };
+      box.querySelectorAll('.icm-pick-row').forEach(row => {
+        row.onclick = () => {
+          const iid = row.dataset.iid;
+          if (selectedIds.has(iid)) selectedIds.delete(iid);
+          else selectedIds.add(iid);
+          renderStep1();
+        };
+      });
+      box.querySelector('#icm-next').onclick = () => {
+        if (selectedIds.size < 2) return;
+        renderStep2(false);
+      };
+    }
+
+    function renderStep2(cameFromAuto = false) {
+      const box = bg.querySelector('#icm-box');
+      const chosen = allItems.filter(it => selectedIds.has(it.id));
+      if (chosen.length < 2) { renderStep1(); return; }
+
+      const smart = computeMergedItemFields(chosen);
+      const uniqueNames = Array.from(new Set(chosen.map(it => caps(it.name || '').trim()).filter(Boolean)))
+        .sort((a, b) => b.length - a.length);
+      const uniquePrices = Array.from(new Set(chosen.map(it => round2Item(it.price || 0)))).sort((a, b) => a - b);
+      const uniqueCats = Array.from(new Set(chosen.map(it => caps(it.category || 'OTHER').trim()).filter(Boolean)));
+      const uniqueCodes = Array.from(new Set(chosen.map(it => caps(it.code || '').trim()).filter(Boolean)));
+
+      let finalName = smart.name;
+      let finalPrice = smart.price;
+      let finalCat = smart.category;
+      let finalCode = smart.code;
+      let finalPinned = smart.pinned;
+
+      function drawStep2() {
+        const allCatOpts = Array.from(new Set([...uniqueCats, ...window.AppCategories.getAll()]));
+        box.innerHTML = `
+          <div class="icm-head">
+            <div>
+              <h4>Choose Final Item Info</h4>
+              <div class="icm-sub">Merging ${chosen.length} items into 1</div>
+            </div>
+            <button type="button" class="icm-x" id="icm-x2">✕</button>
+          </div>
+          <div class="icm-scroll">
+            <div class="icm-field">
+              <label>Final Item Name *</label>
+              ${uniqueNames.length > 1 ? `<div class="icm-chips" id="icm-name-chips">${uniqueNames.map(n => `<button type="button" class="icm-chip ${n === finalName ? 'active' : ''}" data-val="${esc(n)}">${esc(n)}</button>`).join('')}</div>` : ''}
+              <input type="text" id="icm-final-name" class="icm-inp" data-caps="1" autocapitalize="characters" value="${esc(finalName)}" required />
+            </div>
+
+            <div class="icm-field">
+              <label>Final Sale Price (₹) *</label>
+              ${uniquePrices.length > 1 ? `<div class="icm-chips" id="icm-price-chips">${uniquePrices.map(pr => `<button type="button" class="icm-chip ${pr === finalPrice ? 'active' : ''}" data-val="${pr}">₹ ${pr}</button>`).join('')}</div>` : ''}
+              <input type="number" id="icm-final-price" class="icm-inp" min="0" step="any" value="${finalPrice}" required />
+            </div>
+
+            <div class="icm-field">
+              <label>Final Category</label>
+              <div class="icm-chips" id="icm-cat-chips">
+                ${allCatOpts.map(c => `<button type="button" class="icm-chip ${c === finalCat ? 'active' : ''}" data-val="${esc(c)}">${esc(c)}</button>`).join('')}
+              </div>
+            </div>
+
+            <div class="icm-field">
+              <label>Item Code (Optional)</label>
+              ${uniqueCodes.length > 1 ? `<div class="icm-chips" id="icm-code-chips">${uniqueCodes.map(cd => `<button type="button" class="icm-chip ${cd === finalCode ? 'active' : ''}" data-val="${esc(cd)}">${esc(cd)}</button>`).join('')}</div>` : ''}
+              <input type="text" id="icm-final-code" class="icm-inp" data-caps="1" autocapitalize="characters" placeholder="Optional code" value="${esc(finalCode)}" />
+            </div>
+
+            <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:700;color:#0D2B4E;cursor:pointer;margin-top:4px;">
+              <input type="checkbox" id="icm-final-pin" ${finalPinned ? 'checked' : ''} style="width:17px;height:17px;accent-color:#F59E0B;" />
+              <span>★ Pin to Top in POS</span>
+            </label>
+
+            <div class="icm-summary">
+              <strong>Merge Summary:</strong> Keeps 1 clean rate-list entry (<strong>${esc(finalName || 'ITEM')}</strong> — ₹ ${finalPrice}) and removes ${smart.dups.length} duplicate item${smart.dups.length === 1 ? '' : 's'}. Existing past bills are not changed.
+            </div>
+          </div>
+          <div class="icm-foot">
+            <div class="mod-actions" style="margin-top:0;">
+              <button type="button" class="btn-danger" id="icm-back" style="border-color:#cbd5e1;color:#475569;">← Back</button>
+              <button type="button" class="btn-primary" id="icm-confirm">Merge into 1 Item</button>
+            </div>
+          </div>
+        `;
+
+        window.bindAutoCaps(box);
+        box.querySelector('#icm-x2').onclick = close;
+        box.querySelector('#icm-back').onclick = () => renderStep1();
+
+        const nameInp = box.querySelector('#icm-final-name');
+        const priceInp = box.querySelector('#icm-final-price');
+        const codeInp = box.querySelector('#icm-final-code');
+        const pinInp = box.querySelector('#icm-final-pin');
+
+        nameInp.oninput = () => { finalName = caps(nameInp.value.trim()); };
+        priceInp.oninput = () => { finalPrice = Math.max(0, round2Item(priceInp.value || 0)); };
+        codeInp.oninput = () => { finalCode = caps(codeInp.value.trim()); };
+        pinInp.onchange = () => { finalPinned = Boolean(pinInp.checked); };
+
+        const nChips = box.querySelector('#icm-name-chips');
+        if (nChips) nChips.querySelectorAll('.icm-chip').forEach(c => { c.onclick = () => { finalName = c.dataset.val; drawStep2(); }; });
+        const prChips = box.querySelector('#icm-price-chips');
+        if (prChips) prChips.querySelectorAll('.icm-chip').forEach(c => { c.onclick = () => { finalPrice = Number(c.dataset.val); drawStep2(); }; });
+        const cChips = box.querySelector('#icm-cat-chips');
+        if (cChips) cChips.querySelectorAll('.icm-chip').forEach(c => { c.onclick = () => { finalCat = c.dataset.val; drawStep2(); }; });
+        const cdChips = box.querySelector('#icm-code-chips');
+        if (cdChips) cdChips.querySelectorAll('.icm-chip').forEach(c => { c.onclick = () => { finalCode = c.dataset.val; drawStep2(); }; });
+
+        box.querySelector('#icm-confirm').onclick = async () => {
+          if (!AppDB.requireOnline()) return;
+          const mName = caps(nameInp.value.trim());
+          const mPrice = Math.max(0, round2Item(priceInp.value || 0));
+          const mCode = caps(codeInp.value.trim());
+          if (!mName) { showToast('Enter item name'); return; }
+
+          const btn = box.querySelector('#icm-confirm');
+          btn.disabled = true;
+          btn.textContent = 'Merging...';
+          isMergingNow = true;
+
+          try {
+            const res = await executeMergeItemGroups([{
+              members: chosen,
+              override: { name: mName, price: mPrice, category: finalCat, code: mCode, pinned: finalPinned }
+            }], (msg) => { btn.textContent = msg.slice(0, 24); });
+
+            isMergingNow = false;
+            if (!res) { btn.disabled = false; btn.textContent = 'Merge into 1 Item'; return; }
+            selectedIds.clear();
+            refreshGroupsFromStore(false);
+            showToast(`Clubbed ${chosen.length} items into "${mName}"`);
+            if (cameFromAuto && autoGroups.length > 0) {
+              step1Mode = 'AUTO';
+              renderStep1();
+            } else {
+              close();
+            }
+          } catch (err) {
+            console.error('[ItemClubStep2] failed:', err);
+            isMergingNow = false;
+            btn.disabled = false;
+            btn.textContent = 'Merge into 1 Item';
+            const reason = (err && (err.code || err.message)) ? String(err.code || err.message).slice(0, 75) : 'unknown error';
+            showToast(`Merge failed: ${reason}`);
+          }
+        };
+      }
+
+      drawStep2();
+    }
+
+    renderStep1();
   }
 
   function openManageCategoriesModal(onChanged) {
@@ -687,6 +1711,7 @@
   });
   AppActions.register('filter-items', toggleFilterBar);
   AppActions.register('manage-categories', () => openManageCategoriesModal());
+  AppActions.register('club-items', () => openClubItemsModal());
 
   const searchInput = document.getElementById('item-search');
   if (searchInput) searchInput.addEventListener('input', renderItems);

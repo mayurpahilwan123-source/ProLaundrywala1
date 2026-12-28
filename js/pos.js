@@ -267,40 +267,60 @@
     return { bg: '#E0F7FA', border: '#4DD0E1', text: '#006064', dot: '#0097A7' };
   }
 
+  function normPosItemKey(name) {
+    return caps(name || '').replace(/[^A-Z0-9]+/g, ' ').trim();
+  }
+
+  function tryParseYmdStrict(val) {
+    if (!val) return '';
+    if (typeof val === 'string') {
+      const s = val.trim();
+      if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+      const m = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+      if (m) return `${m[3]}-${pad(Number(m[2]))}-${pad(Number(m[1]))}`;
+      return '';
+    }
+    if (typeof val.toDate === 'function') return dateToYmd(val.toDate());
+    if (val instanceof Date && !Number.isNaN(val.getTime())) return dateToYmd(val);
+    if (typeof val.seconds === 'number') return dateToYmd(new Date(val.seconds * 1000));
+    return '';
+  }
+
+  // Zero-read in-memory POS ranking: counts separate bills (not bulk qty) with recency boost.
+  // Last 7 days = 3 pts/bill, 8-30 days = 1 pt/bill, older cached bills = 0.15 pts/bill.
   function getItemSalesScoreMap() {
     const now = new Date();
-    const cutoff = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 30);
-    const cutoffYmd = dateToYmd(cutoff);
-    const recentById = new Map();
-    const recentByName = new Map();
-    const allById = new Map();
-    const allByName = new Map();
-    let recentTotal = 0;
+    const cut7Ymd = dateToYmd(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7));
+    const cut30Ymd = dateToYmd(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 30));
+    const scoreById = new Map();
+    const scoreByName = new Map();
 
     (window.AppTxns || []).forEach(t => {
-      if (!t || t.type === 'PAYMENT' || !Array.isArray(t.items)) return;
-      const ymd = toYmd(t.date || t.createdAt);
-      const isRecent = ymd >= cutoffYmd;
+      if (!t || t.type === 'PAYMENT' || !Array.isArray(t.items) || !t.items.length) return;
+      const ymd = tryParseYmdStrict(t.date) || tryParseYmdStrict(t.createdAt);
+      const weight = (ymd && ymd >= cut7Ymd) ? 3 : ((ymd && ymd >= cut30Ymd) ? 1 : 0.15);
+
+      // Deduplicate per bill so 1 bulk order of 20 table cloths counts as 1 bill, not 20
+      const seenIds = new Set();
+      const seenNames = new Set();
       t.items.forEach(it => {
-        const qty = Math.max(0, Number(it.qty) || 0);
-        if (!qty) return;
-        const id = it.itemId || '';
-        const nm = caps(it.name || '').trim();
-        if (id) allById.set(id, (allById.get(id) || 0) + qty);
-        if (nm) allByName.set(nm, (allByName.get(nm) || 0) + qty);
-        if (isRecent) {
-          recentTotal += qty;
-          if (id) recentById.set(id, (recentById.get(id) || 0) + qty);
-          if (nm) recentByName.set(nm, (recentByName.get(nm) || 0) + qty);
+        if (!it || !(Number(it.qty) > 0)) return;
+        const id = it.itemId ? String(it.itemId) : '';
+        const nm = normPosItemKey(it.name);
+        if (id && !seenIds.has(id)) {
+          seenIds.add(id);
+          scoreById.set(id, (scoreById.get(id) || 0) + weight);
+        }
+        if (nm && !seenNames.has(nm)) {
+          seenNames.add(nm);
+          scoreByName.set(nm, (scoreByName.get(nm) || 0) + weight);
         }
       });
     });
 
-    const useId = recentTotal > 0 ? recentById : allById;
-    const useName = recentTotal > 0 ? recentByName : allByName;
     return (item) => {
-      const s1 = item.id ? (useId.get(item.id) || 0) : 0;
-      const s2 = useName.get(caps(item.name || '').trim()) || 0;
+      const s1 = item.id ? (scoreById.get(String(item.id)) || 0) : 0;
+      const s2 = scoreByName.get(normPosItemKey(item.name)) || 0;
       return Math.max(s1, s2);
     };
   }
@@ -1540,11 +1560,8 @@
   function dateToYmd(d) { return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
   function todayLocal() { return dateToYmd(new Date()); }
   function toYmd(val) {
-    if (!val) return todayLocal();
-    if (typeof val === 'string' && /^\d{4}-\d{2}-\d{2}/.test(val)) return val.slice(0, 10);
-    if (typeof val.toDate === 'function') return dateToYmd(val.toDate());
-    if (val instanceof Date) return dateToYmd(val);
-    return todayLocal();
+    const parsed = tryParseYmdStrict(val);
+    return parsed || todayLocal();
   }
   function fmtDate(ymd) {
     const p = String(ymd || '').split('-').map(Number);

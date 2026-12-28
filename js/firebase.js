@@ -604,6 +604,19 @@ const txnsSync = (function () {
       const had = recentMap.delete(docId) | unpaidMap.delete(docId) | advanceMap.delete(docId) | archiveMap.delete(docId);
       if (had) notify(true);
     },
+    bulkUpdateLocal(upserts = [], deleteIds = []) {
+      let changed = false;
+      (deleteIds || []).forEach(id => {
+        if (!id) return;
+        if (recentMap.delete(id) | unpaidMap.delete(id) | advanceMap.delete(id) | archiveMap.delete(id)) changed = true;
+      });
+      (upserts || []).forEach(docObj => {
+        if (!docObj || !docObj.id) return;
+        placeDocInMaps(_sanitizeLocalDoc(docObj));
+        changed = true;
+      });
+      if (changed) notify(true);
+    },
     applyCleanupLocal(trimmedDocs = [], deletedIds = []) {
       deletedIds.forEach(id => {
         recentMap.delete(id);
@@ -1096,6 +1109,18 @@ const partiesSync = (function () {
       if (partyMap.delete(partyId)) {
         rebuildAndNotify(true);
       }
+    },
+    bulkUpdateLocal(upserts = [], deleteIds = []) {
+      let changed = false;
+      (deleteIds || []).forEach(id => {
+        if (id && partyMap.delete(id)) changed = true;
+      });
+      (upserts || []).forEach(p => {
+        if (!p || !p.id) return;
+        partyMap.set(p.id, _sanitizeLocalDoc(p));
+        changed = true;
+      });
+      if (changed) rebuildAndNotify(true);
     },
     async refresh(forceFull = false) {
       return initialLoad(forceFull);

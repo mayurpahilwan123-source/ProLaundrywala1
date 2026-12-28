@@ -2189,53 +2189,71 @@
             if (pxProg) pxProg.textContent = `Finding linked bills (${doneParties} / ${allPartyIds.length} parties)...`;
           }
 
-          // Commit updates in chunks of 350 using merge:true (never fails if a cached doc was already removed)
+          // Commit updates in mobile-friendly chunks of 150 with UI yield so phone NEVER hangs
           let done = 0;
-          for (let i = 0; i < ops.length; i += 350) {
-            const chunk = ops.slice(i, i + 350);
+          for (let i = 0; i < ops.length; i += 150) {
+            const chunk = ops.slice(i, i + 150);
             const batch = AppDB.db.batch();
             chunk.forEach(op => batch.set(op.ref, op.data, { merge: true }));
             await batch.commit();
             done += chunk.length;
             if (pxProg) pxProg.textContent = `Updating ${done} / ${ops.length}...`;
+            await new Promise(r => setTimeout(r, 15));
           }
 
           // Delete duplicate party docs in clean batches (avoids sync_deletes write-contention)
           if (dupIdsToDelete.length) {
             let delDone = 0;
-            for (let i = 0; i < dupIdsToDelete.length; i += 350) {
-              const chunk = dupIdsToDelete.slice(i, i + 350);
+            for (let i = 0; i < dupIdsToDelete.length; i += 150) {
+              const chunk = dupIdsToDelete.slice(i, i + 150);
               const batch = AppDB.db.batch();
               chunk.forEach(did => batch.delete(AppDB.collections.parties.doc(did)));
               await batch.commit();
               delDone += chunk.length;
               if (pxProg) pxProg.textContent = `Removing duplicates ${delDone} / ${dupIdsToDelete.length}...`;
+              await new Promise(r => setTimeout(r, 15));
             }
           }
 
-          // Update local caches immediately
-          if (AppDB.partiesSync) {
-            dupIdsToDelete.forEach(did => AppDB.partiesSync.removeLocal(did));
-            updatedPrimaryParties.forEach(p => AppDB.partiesSync.upsertLocal(p));
+          // Update local caches in ONE single bulk call (prevents 300+ synchronous DOM re-renders that freeze the phone!)
+          if (AppDB.partiesSync && typeof AppDB.partiesSync.bulkUpdateLocal === 'function') {
+            AppDB.partiesSync.bulkUpdateLocal(updatedPrimaryParties, dupIdsToDelete);
+          } else {
+            const delSet = new Set(dupIdsToDelete);
+            const updMap = new Map(updatedPrimaryParties.map(p => [p.id, p]));
+            window.AppParties = (window.AppParties || [])
+              .filter(p => !delSet.has(p.id))
+              .map(p => updMap.get(p.id) || p);
           }
           if (localTxnUpdates.length) {
             const updById = new Map(localTxnUpdates.map(u => [u.id, u]));
-            (window.AppTxns || []).slice().forEach(t => {
+            const mergedTxns = [];
+            (window.AppTxns || []).forEach(t => {
               const u = updById.get(t.id);
               if (u) {
                 const merged = { ...t, partyId: u.partyId, partyName: u.partyName, ...(u.partyPhone != null ? { partyPhone: u.partyPhone } : {}) };
-                if (AppDB.txnsSync) AppDB.txnsSync.upsertLocal(merged);
-                else Object.assign(t, merged);
+                mergedTxns.push(merged);
               }
             });
+            if (mergedTxns.length) {
+              if (AppDB.txnsSync && typeof AppDB.txnsSync.bulkUpdateLocal === 'function') {
+                AppDB.txnsSync.bulkUpdateLocal(mergedTxns, []);
+              } else {
+                const mMap = new Map(mergedTxns.map(x => [x.id, x]));
+                window.AppTxns = (window.AppTxns || []).map(t => mMap.get(t.id) || t);
+              }
+            }
           }
+          // Sync ProCustomer quietly in background without blocking the UI
           if (window.AppCustomerDB) {
-            if (typeof AppCustomerDB.syncParty === 'function') {
-              updatedPrimaryParties.forEach(p => AppCustomerDB.syncParty(p));
-            }
-            if (typeof AppCustomerDB.deleteParty === 'function') {
-              dupObjsForCustomerDb.forEach(d => AppCustomerDB.deleteParty(d.id, d.proCustomerProfileId));
-            }
+            setTimeout(() => {
+              if (typeof AppCustomerDB.syncParty === 'function') {
+                updatedPrimaryParties.forEach(p => AppCustomerDB.syncParty(p));
+              }
+              if (typeof AppCustomerDB.deleteParty === 'function') {
+                dupObjsForCustomerDb.forEach(d => AppCustomerDB.deleteParty(d.id, d.proCustomerProfileId));
+              }
+            }, 250);
           }
 
           pxState.preview = null;

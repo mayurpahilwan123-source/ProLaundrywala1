@@ -2189,21 +2189,28 @@
             if (pxProg) pxProg.textContent = `Finding linked bills (${doneParties} / ${allPartyIds.length} parties)...`;
           }
 
-          // Commit updates in chunks of 350
+          // Commit updates in chunks of 350 using merge:true (never fails if a cached doc was already removed)
           let done = 0;
           for (let i = 0; i < ops.length; i += 350) {
             const chunk = ops.slice(i, i + 350);
             const batch = AppDB.db.batch();
-            chunk.forEach(op => batch.update(op.ref, op.data));
+            chunk.forEach(op => batch.set(op.ref, op.data, { merge: true }));
             await batch.commit();
             done += chunk.length;
             if (pxProg) pxProg.textContent = `Updating ${done} / ${ops.length}...`;
           }
 
-          // Delete duplicate party docs via wrapped .delete() so IndexedDB & other devices sync cleanly
+          // Delete duplicate party docs in clean batches (avoids sync_deletes write-contention)
           if (dupIdsToDelete.length) {
-            if (pxProg) pxProg.textContent = `Removing ${dupIdsToDelete.length} merged duplicate(s)...`;
-            await Promise.all(dupIdsToDelete.map(did => AppDB.collections.parties.doc(did).delete()));
+            let delDone = 0;
+            for (let i = 0; i < dupIdsToDelete.length; i += 350) {
+              const chunk = dupIdsToDelete.slice(i, i + 350);
+              const batch = AppDB.db.batch();
+              chunk.forEach(did => batch.delete(AppDB.collections.parties.doc(did)));
+              await batch.commit();
+              delDone += chunk.length;
+              if (pxProg) pxProg.textContent = `Removing duplicates ${delDone} / ${dupIdsToDelete.length}...`;
+            }
           }
 
           // Update local caches immediately
@@ -2235,11 +2242,13 @@
           if (pxProg) pxProg.textContent = '';
           toast(`Done! Clubbed ${activeClubs.length} group(s) & renamed ${renames.length} party/parties`);
           renderContactsTab(host);
-        } catch {
+        } catch (err) {
+          console.error('[PrefixStrip] failed:', err);
           applyBtn.disabled = false;
           applyBtn.textContent = `Confirm (${activeClubs.length} Club, ${renames.length} Rename)`;
-          if (pxProg) pxProg.textContent = '';
-          toast('Failed — check internet connection');
+          const reason = (err && (err.code || err.message)) ? String(err.code || err.message).slice(0, 80) : 'unknown error';
+          if (pxProg) pxProg.textContent = `Error: ${reason}`;
+          toast(`Failed: ${reason}`);
         }
       };
     }

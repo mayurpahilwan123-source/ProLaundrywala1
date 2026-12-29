@@ -80,7 +80,7 @@
   }
 
   // --- Custom Prefix Stripper + Exact-Name Auto-Club Helpers ---
-  const DEFAULT_IMPORT_PREFIXES = 'AVMC, AVM C, AVM2, AVM, ACM C, C, HDFC';
+  const DEFAULT_IMPORT_PREFIXES = 'AVMC, AVM C, AVM 2 C, AVM 2, AVM2, AVM, ACM C, C, HDFC';
   const pxState = {
     rawInput: DEFAULT_IMPORT_PREFIXES,
     preview: null,   // { prefixes, clubGroups, renameOnly, totalAffected }
@@ -629,6 +629,44 @@
         padding: 4px 0; border-top: 1px dashed #E6EEF5; font-size: 11.5px;
       }
       .ie-px-scroll { max-height: 280px; overflow-y: auto; }
+      .ie-exp-seg {
+        display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin-bottom: 8px;
+      }
+      .ie-exp-seg.two { grid-template-columns: 1fr 1fr; }
+      .ie-exp-seg-btn {
+        height: 34px; border-radius: 9px; border: 1.5px solid var(--brand-border, #DCECEF);
+        background: #F8FCFD; color: var(--brand-navy, #062C54);
+        font-family: inherit; font-size: 11.5px; font-weight: 700; cursor: pointer;
+      }
+      .ie-exp-seg-btn.active {
+        background: var(--brand-navy, #062C54); border-color: var(--brand-navy, #062C54); color: #fff;
+      }
+      .ie-exp-seg-btn.fmt-active {
+        background: var(--brand-teal, #0097A7); border-color: var(--brand-teal, #0097A7); color: #fff;
+      }
+      .ie-exp-bar {
+        display: flex; align-items: center; justify-content: space-between; gap: 6px;
+        margin: 8px 0 6px; font-size: 11px; color: #475569; font-weight: 600;
+      }
+      .ie-exp-quick { display: flex; gap: 6px; }
+      .ie-exp-qbtn {
+        border: none; background: #E0F7FA; color: #062C54; border-radius: 6px;
+        padding: 3px 8px; font-family: inherit; font-size: 10.5px; font-weight: 700; cursor: pointer;
+      }
+      .ie-exp-pills {
+        display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px;
+      }
+      .ie-exp-pill {
+        display: inline-flex; align-items: center; gap: 5px;
+        padding: 6px 10px; border-radius: 999px;
+        border: 1.5px solid #CBD5E1; background: #F8FAFC; color: #64748B;
+        font-family: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer;
+        transition: all 0.12s ease;
+      }
+      .ie-exp-pill.on {
+        border-color: var(--brand-teal, #0097A7); background: #E0F7FA; color: var(--brand-navy, #062C54);
+        font-weight: 700;
+      }
     `;
     document.head.appendChild(st);
   }
@@ -1742,55 +1780,189 @@
     return done;
   }
 
-  // --- Exports ---
-  function exportPartiesCSV() {
-    const header = ['Customer Name', 'Phone', 'Address', 'Opening Balance', 'Current Balance', 'Notes'];
-    const lines = [header.map(csvCell).join(',')];
-    window.AppParties.forEach(p => {
-      const bal = window.getPartyBalance ? window.getPartyBalance(p.id) : round2(p.openingBalance || 0);
-      lines.push([caps(p.name), p.phone || '', caps(p.address || ''), round2(p.openingBalance || 0), bal, caps(p.notes || '')].map(csvCell).join(','));
+  // --- Custom Field-Selectable Exports (Excel .xlsx & CSV) ---
+  const EXP_PREFS_KEY = 'avm_custom_export_prefs_v1';
+  const EXPORT_SCHEMAS = {
+    txns: [
+      { key: 'date', label: 'Date', def: true, essential: true, get: (t) => t.date || '' },
+      { key: 'tokenNo', label: 'Token No', def: true, essential: true, get: (t) => caps(t.tokenNo || '') },
+      { key: 'outlet', label: 'Outlet', def: false, essential: false, get: (t) => caps(t.outlet || '') },
+      { key: 'type', label: 'Type', def: true, essential: false, get: (t) => (t.type === 'PAYMENT' ? 'PAYMENT' : 'SALE') },
+      { key: 'partyName', label: 'Customer Name', def: true, essential: true, get: (t) => caps(t.partyName || '') },
+      { key: 'phone', label: 'Phone', def: true, essential: true, get: (t) => String(t.partyPhone || '') },
+      {
+        key: 'items',
+        label: 'Items',
+        def: true,
+        essential: false,
+        get: (t) => (Array.isArray(t.items)
+          ? t.items.map(i => `${caps(i.name)} (${round2(i.qty)}x${round2(i.rate)})`).join(' | ')
+          : '')
+      },
+      { key: 'subtotal', label: 'Subtotal', def: false, essential: false, num: true, get: (t) => (t.type === 'PAYMENT' ? 0 : round2(t.subtotal || t.total || 0)) },
+      { key: 'discount', label: 'Discount', def: false, essential: false, num: true, get: (t) => (t.type === 'PAYMENT' ? 0 : round2(t.discount || 0)) },
+      { key: 'total', label: 'Total', def: true, essential: true, num: true, get: (t) => (t.type === 'PAYMENT' ? 0 : round2(t.total || 0)) },
+      { key: 'paid', label: 'Paid', def: true, essential: true, num: true, get: (t) => (t.type === 'PAYMENT' ? round2(t.amount || 0) : round2(t.paid || 0)) },
+      { key: 'balance', label: 'Balance', def: true, essential: true, num: true, get: (t) => (t.type === 'PAYMENT' ? 0 : round2((t.total || 0) - (t.paid || 0))) },
+      { key: 'status', label: 'Status', def: true, essential: true, get: (t) => t.status || (t.type === 'PAYMENT' ? 'PAID' : 'UNPAID') },
+      { key: 'paymentMode', label: 'Payment Mode', def: false, essential: false, get: (t) => caps(t.paymentMode || '') },
+      { key: 'note', label: 'Note', def: false, essential: false, get: (t) => caps(t.note || '') }
+    ],
+    parties: [
+      { key: 'name', label: 'Customer Name', def: true, essential: true, get: (p) => caps(p.name || '') },
+      { key: 'phone', label: 'Phone', def: true, essential: true, get: (p) => String(p.phone || '') },
+      { key: 'address', label: 'Address', def: true, essential: false, get: (p) => caps(p.address || '') },
+      { key: 'openingBalance', label: 'Opening Balance', def: false, essential: false, num: true, get: (p) => round2(p.openingBalance || 0) },
+      { key: 'currentBalance', label: 'Current Balance', def: true, essential: true, num: true, get: (p) => (window.getPartyBalance ? round2(window.getPartyBalance(p.id)) : round2(p.openingBalance || 0)) },
+      { key: 'notes', label: 'Notes', def: false, essential: false, get: (p) => caps(p.notes || '') }
+    ],
+    items: [
+      { key: 'name', label: 'Item Name', def: true, essential: true, get: (it) => caps(it.name || '') },
+      { key: 'category', label: 'Category', def: true, essential: true, get: (it) => caps(it.category || '') },
+      { key: 'price', label: 'Sale Price', def: true, essential: true, num: true, get: (it) => round2(it.price || 0) },
+      { key: 'code', label: 'Code', def: true, essential: false, get: (it) => caps(it.code || '') }
+    ]
+  };
+
+  function defaultSelectedMap(dataset) {
+    const out = {};
+    (EXPORT_SCHEMAS[dataset] || []).forEach(col => { out[col.key] = Boolean(col.def); });
+    return out;
+  }
+
+  function loadExportState() {
+    const base = {
+      dataset: 'txns',       // 'txns' | 'parties' | 'items'
+      format: 'xlsx',        // 'xlsx' | 'csv'
+      txnFilter: 'ALL',      // 'ALL' | 'UNPAID' | 'PAID'
+      partyFilter: 'ALL',    // 'ALL' | 'DUE'
+      selected: {
+        txns: defaultSelectedMap('txns'),
+        parties: defaultSelectedMap('parties'),
+        items: defaultSelectedMap('items')
+      }
+    };
+    try {
+      const raw = localStorage.getItem(EXP_PREFS_KEY);
+      if (raw) {
+        const saved = JSON.parse(raw);
+        if (saved && typeof saved === 'object') {
+          if (['txns', 'parties', 'items'].includes(saved.dataset)) base.dataset = saved.dataset;
+          if (['xlsx', 'csv'].includes(saved.format)) base.format = saved.format;
+          if (['ALL', 'UNPAID', 'PAID'].includes(saved.txnFilter)) base.txnFilter = saved.txnFilter;
+          if (['ALL', 'DUE'].includes(saved.partyFilter)) base.partyFilter = saved.partyFilter;
+          if (saved.selected && typeof saved.selected === 'object') {
+            ['txns', 'parties', 'items'].forEach(ds => {
+              if (saved.selected[ds] && typeof saved.selected[ds] === 'object') {
+                Object.keys(base.selected[ds]).forEach(k => {
+                  if (typeof saved.selected[ds][k] === 'boolean') base.selected[ds][k] = saved.selected[ds][k];
+                });
+              }
+            });
+          }
+        }
+      }
+    } catch {}
+    return base;
+  }
+
+  const expState = loadExportState();
+
+  function saveExportState() {
+    try { localStorage.setItem(EXP_PREFS_KEY, JSON.stringify(expState)); } catch {}
+  }
+
+  function getFilteredExportRecords(dataset) {
+    if (dataset === 'txns') {
+      const all = Array.isArray(window.AppTxns) ? window.AppTxns : [];
+      if (expState.txnFilter === 'UNPAID') {
+        return all.filter(t => t.type !== 'PAYMENT' && round2((t.total || 0) - (t.paid || 0)) > 0.01);
+      }
+      if (expState.txnFilter === 'PAID') {
+        return all.filter(t => t.type === 'PAYMENT' || round2((t.total || 0) - (t.paid || 0)) <= 0.01);
+      }
+      return all;
+    }
+    if (dataset === 'parties') {
+      const all = Array.isArray(window.AppParties) ? window.AppParties : [];
+      if (expState.partyFilter === 'DUE') {
+        return all.filter(p => {
+          const bal = window.getPartyBalance ? round2(window.getPartyBalance(p.id)) : round2(p.openingBalance || 0);
+          return bal > 0.01;
+        });
+      }
+      return all;
+    }
+    return Array.isArray(window.AppItems) ? window.AppItems : [];
+  }
+
+  function writeTableExport(aoa, baseFileName, sheetName, format) {
+    if (format === 'xlsx') {
+      if (window.XLSX && window.XLSX.utils && typeof window.XLSX.writeFile === 'function') {
+        const ws = window.XLSX.utils.aoa_to_sheet(aoa);
+        // Auto-size columns cleanly (capped at 42 chars)
+        const colWidths = (aoa[0] || []).map((hdr, ci) => {
+          let maxLen = String(hdr || '').length;
+          for (let ri = 1; ri < Math.min(aoa.length, 500); ri++) {
+            const v = aoa[ri][ci];
+            const len = v == null ? 0 : String(v).length;
+            if (len > maxLen) maxLen = len;
+          }
+          return { wch: Math.min(42, Math.max(10, maxLen + 3)) };
+        });
+        ws['!cols'] = colWidths;
+        const wb = window.XLSX.utils.book_new();
+        window.XLSX.utils.book_append_sheet(wb, ws, String(sheetName || 'Export').slice(0, 31));
+        window.XLSX.writeFile(wb, `${baseFileName}.xlsx`);
+        return 'xlsx';
+      }
+      toast('Excel library offline — exported as CSV instead');
+    }
+    const lines = aoa.map(row => row.map(csvCell).join(','));
+    downloadFile(`${baseFileName}.csv`, lines.join('\r\n'), 'text/csv;charset=utf-8;');
+    return 'csv';
+  }
+
+  function runCustomExport(datasetOverride, formatOverride) {
+    const dataset = datasetOverride || expState.dataset;
+    const format = formatOverride || expState.format;
+    const schema = EXPORT_SCHEMAS[dataset] || [];
+    const selMap = expState.selected[dataset] || {};
+    const activeCols = schema.filter(c => selMap[c.key]);
+    if (!activeCols.length) {
+      toast('Select at least 1 field to export');
+      return;
+    }
+    const records = getFilteredExportRecords(dataset);
+    const header = activeCols.map(c => c.label);
+    const aoa = [header];
+    records.forEach(rec => {
+      aoa.push(activeCols.map(c => {
+        const val = c.get(rec);
+        return c.num ? round2(val) : (val == null ? '' : String(val));
+      }));
     });
-    downloadFile(`avm-parties-${todayLocal()}.csv`, lines.join('\r\n'), 'text/csv;charset=utf-8;');
-    toast(`Exported ${window.AppParties.length} parties`);
+
+    const labelMap = { txns: 'transactions', parties: 'parties', items: 'items' };
+    const sheetMap = { txns: 'Transactions', parties: 'Parties', items: 'Items' };
+    const filterTag = dataset === 'txns' && expState.txnFilter !== 'ALL'
+      ? `-${expState.txnFilter.toLowerCase()}`
+      : (dataset === 'parties' && expState.partyFilter !== 'ALL' ? '-due' : '');
+    const baseName = `avm-${labelMap[dataset] || dataset}${filterTag}-${todayLocal()}`;
+    const usedFmt = writeTableExport(aoa, baseName, sheetMap[dataset] || 'Export', format);
+    toast(`Exported ${records.length} ${labelMap[dataset] || 'rows'} (${activeCols.length} fields, ${usedFmt.toUpperCase()})`);
+  }
+
+  function exportPartiesCSV() {
+    runCustomExport('parties', 'csv');
   }
 
   function exportItemsCSV() {
-    const header = ['Item Name', 'Category', 'Sale Price', 'Code'];
-    const lines = [header.map(csvCell).join(',')];
-    window.AppItems.forEach(it => {
-      lines.push([caps(it.name), caps(it.category || ''), round2(it.price || 0), caps(it.code || '')].map(csvCell).join(','));
-    });
-    downloadFile(`avm-items-${todayLocal()}.csv`, lines.join('\r\n'), 'text/csv;charset=utf-8;');
-    toast(`Exported ${window.AppItems.length} items`);
+    runCustomExport('items', 'csv');
   }
 
   function exportTxnsCSV() {
-    const header = ['Date', 'Token No', 'Type', 'Party Name', 'Phone', 'Items', 'Subtotal', 'Discount', 'Total', 'Paid', 'Balance', 'Status', 'Payment Mode', 'Note'];
-    const lines = [header.map(csvCell).join(',')];
-    window.AppTxns.forEach(t => {
-      const isPay = t.type === 'PAYMENT';
-      const itemStr = Array.isArray(t.items)
-        ? t.items.map(i => `${caps(i.name)} (${round2(i.qty)}x${round2(i.rate)})`).join(' | ')
-        : '';
-      lines.push([
-        t.date || '',
-        caps(t.tokenNo || ''),
-        isPay ? 'PAYMENT' : 'SALE',
-        caps(t.partyName || ''),
-        t.partyPhone || '',
-        itemStr,
-        isPay ? 0 : round2(t.subtotal || t.total || 0),
-        isPay ? 0 : round2(t.discount || 0),
-        isPay ? 0 : round2(t.total || 0),
-        isPay ? round2(t.amount || 0) : round2(t.paid || 0),
-        isPay ? 0 : round2((t.total || 0) - (t.paid || 0)),
-        t.status || (isPay ? 'PAID' : 'UNPAID'),
-        caps(t.paymentMode || ''),
-        caps(t.note || '')
-      ].map(csvCell).join(','));
-    });
-    downloadFile(`avm-transactions-${todayLocal()}.csv`, lines.join('\r\n'), 'text/csv;charset=utf-8;');
-    toast(`Exported ${window.AppTxns.length} transactions`);
+    runCustomExport('txns', 'csv');
   }
 
   function downloadSampleVyaparCSV() {
@@ -3918,12 +4090,46 @@
         <div class="ie-progress" id="ie-cl-progress"></div>
       </div>
 
-      <div class="ie-card">
-        <h4>Export Backups (CSV)</h4>
-        <p class="ie-muted">Download Excel/Google Sheets compatible backups anytime.</p>
-        <button type="button" class="ie-btn primary full" id="ie-exp-parties">Export Parties CSV (${window.AppParties.length})</button>
-        <button type="button" class="ie-btn navy full" id="ie-exp-txns">Export Transactions CSV (${window.AppTxns.length})</button>
-        <button type="button" class="ie-btn full" id="ie-exp-items">Export Items CSV (${window.AppItems.length})</button>
+      <div class="ie-card" id="ie-custom-exp-card">
+        <h4>Custom Export (Excel .xlsx / CSV)</h4>
+        <p class="ie-muted">Pick dataset, tap fields to include/exclude (e.g. Token No, Customer Name, Phone, Items), and download as Excel or CSV.</p>
+        <div class="ie-exp-seg" id="ie-exp-ds">
+          <button type="button" class="ie-exp-seg-btn ${expState.dataset === 'txns' ? 'active' : ''}" data-eds="txns">Bills (${window.AppTxns.length})</button>
+          <button type="button" class="ie-exp-seg-btn ${expState.dataset === 'parties' ? 'active' : ''}" data-eds="parties">Parties (${window.AppParties.length})</button>
+          <button type="button" class="ie-exp-seg-btn ${expState.dataset === 'items' ? 'active' : ''}" data-eds="items">Items (${window.AppItems.length})</button>
+        </div>
+        ${expState.dataset === 'txns' ? `
+          <div class="ie-bk-chips" id="ie-exp-tflt" style="margin-bottom:6px;">
+            <button type="button" class="ie-bk-chip ${expState.txnFilter === 'ALL' ? 'active' : ''}" data-etf="ALL">All Bills</button>
+            <button type="button" class="ie-bk-chip ${expState.txnFilter === 'UNPAID' ? 'active' : ''}" data-etf="UNPAID">Unpaid / Partial Only</button>
+            <button type="button" class="ie-bk-chip ${expState.txnFilter === 'PAID' ? 'active' : ''}" data-etf="PAID">Paid Only</button>
+          </div>` : ''}
+        ${expState.dataset === 'parties' ? `
+          <div class="ie-bk-chips" id="ie-exp-pflt" style="margin-bottom:6px;">
+            <button type="button" class="ie-bk-chip ${expState.partyFilter === 'ALL' ? 'active' : ''}" data-epf="ALL">All Parties</button>
+            <button type="button" class="ie-bk-chip ${expState.partyFilter === 'DUE' ? 'active' : ''}" data-epf="DUE">Due &gt; ₹0 Only</button>
+          </div>` : ''}
+        <div class="ie-exp-bar">
+          <span>Fields: <strong>${(EXPORT_SCHEMAS[expState.dataset] || []).filter(c => expState.selected[expState.dataset][c.key]).length} / ${(EXPORT_SCHEMAS[expState.dataset] || []).length}</strong> selected</span>
+          <div class="ie-exp-quick">
+            <button type="button" class="ie-exp-qbtn" id="ie-exp-all">All</button>
+            <button type="button" class="ie-exp-qbtn" id="ie-exp-ess">Essential</button>
+            <button type="button" class="ie-exp-qbtn" id="ie-exp-none">Clear</button>
+          </div>
+        </div>
+        <div class="ie-exp-pills" id="ie-exp-pills">
+          ${(EXPORT_SCHEMAS[expState.dataset] || []).map(col => {
+            const on = Boolean(expState.selected[expState.dataset][col.key]);
+            return `<button type="button" class="ie-exp-pill ${on ? 'on' : ''}" data-efld="${col.key}">${on ? '✓ ' : '+ '}${esc(col.label)}</button>`;
+          }).join('')}
+        </div>
+        <div class="ie-exp-seg two" id="ie-exp-fmt">
+          <button type="button" class="ie-exp-seg-btn ${expState.format === 'xlsx' ? 'fmt-active' : ''}" data-efmt="xlsx">Excel (.xlsx)</button>
+          <button type="button" class="ie-exp-seg-btn ${expState.format === 'csv' ? 'fmt-active' : ''}" data-efmt="csv">CSV (.csv)</button>
+        </div>
+        <button type="button" class="ie-btn primary full" id="ie-exp-run">
+          ↓ Export ${getFilteredExportRecords(expState.dataset).length} ${expState.dataset === 'txns' ? 'Bills' : (expState.dataset === 'parties' ? 'Parties' : 'Items')} as ${expState.format === 'xlsx' ? 'Excel (.xlsx)' : 'CSV'}
+        </button>
       </div>
 
       ${isOwner() ? `
@@ -4026,9 +4232,85 @@
       };
     }
 
-    host.querySelector('#ie-exp-parties').onclick = exportPartiesCSV;
-    host.querySelector('#ie-exp-txns').onclick = exportTxnsCSV;
-    host.querySelector('#ie-exp-items').onclick = exportItemsCSV;
+    const expDs = host.querySelector('#ie-exp-ds');
+    if (expDs) {
+      expDs.onclick = (e) => {
+        const b = e.target.closest('[data-eds]');
+        if (!b) return;
+        expState.dataset = b.dataset.eds;
+        saveExportState();
+        renderBackupTab(host);
+      };
+    }
+    const expTflt = host.querySelector('#ie-exp-tflt');
+    if (expTflt) {
+      expTflt.onclick = (e) => {
+        const b = e.target.closest('[data-etf]');
+        if (!b) return;
+        expState.txnFilter = b.dataset.etf;
+        saveExportState();
+        renderBackupTab(host);
+      };
+    }
+    const expPflt = host.querySelector('#ie-exp-pflt');
+    if (expPflt) {
+      expPflt.onclick = (e) => {
+        const b = e.target.closest('[data-epf]');
+        if (!b) return;
+        expState.partyFilter = b.dataset.epf;
+        saveExportState();
+        renderBackupTab(host);
+      };
+    }
+    const expPills = host.querySelector('#ie-exp-pills');
+    if (expPills) {
+      expPills.onclick = (e) => {
+        const b = e.target.closest('[data-efld]');
+        if (!b) return;
+        const k = b.dataset.efld;
+        expState.selected[expState.dataset][k] = !expState.selected[expState.dataset][k];
+        saveExportState();
+        renderBackupTab(host);
+      };
+    }
+    const expAllBtn = host.querySelector('#ie-exp-all');
+    if (expAllBtn) {
+      expAllBtn.onclick = () => {
+        (EXPORT_SCHEMAS[expState.dataset] || []).forEach(c => { expState.selected[expState.dataset][c.key] = true; });
+        saveExportState();
+        renderBackupTab(host);
+      };
+    }
+    const expEssBtn = host.querySelector('#ie-exp-ess');
+    if (expEssBtn) {
+      expEssBtn.onclick = () => {
+        (EXPORT_SCHEMAS[expState.dataset] || []).forEach(c => { expState.selected[expState.dataset][c.key] = Boolean(c.essential); });
+        saveExportState();
+        renderBackupTab(host);
+      };
+    }
+    const expNoneBtn = host.querySelector('#ie-exp-none');
+    if (expNoneBtn) {
+      expNoneBtn.onclick = () => {
+        (EXPORT_SCHEMAS[expState.dataset] || []).forEach(c => { expState.selected[expState.dataset][c.key] = false; });
+        saveExportState();
+        renderBackupTab(host);
+      };
+    }
+    const expFmt = host.querySelector('#ie-exp-fmt');
+    if (expFmt) {
+      expFmt.onclick = (e) => {
+        const b = e.target.closest('[data-efmt]');
+        if (!b) return;
+        expState.format = b.dataset.efmt;
+        saveExportState();
+        renderBackupTab(host);
+      };
+    }
+    const expRunBtn = host.querySelector('#ie-exp-run');
+    if (expRunBtn) {
+      expRunBtn.onclick = () => runCustomExport();
+    }
 
     const wipeChk = host.querySelector('#ie-wipe-chk');
     const wipeBtn = host.querySelector('#ie-wipe-run');

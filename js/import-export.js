@@ -80,7 +80,7 @@
   }
 
   // --- Custom Prefix Stripper + Exact-Name Auto-Club Helpers ---
-  const DEFAULT_IMPORT_PREFIXES = 'AVMC, AVM C, AVM, ACM C, C, HDFC';
+  const DEFAULT_IMPORT_PREFIXES = 'AVMC, AVM C, AVM2, AVM, ACM C, C, HDFC';
   const pxState = {
     rawInput: DEFAULT_IMPORT_PREFIXES,
     preview: null,   // { prefixes, clubGroups, renameOnly, totalAffected }
@@ -161,20 +161,15 @@
       const anyChanged = items.some(x => x.changed);
       if (!anyChanged) return;
 
-      // Split into phone-compatible sub-groups: NEVER club two parties with DIFFERENT 10-digit phones!
-      const subGroups = [];
+      // Strict AND rule: club ONLY when cleaned name matches AND 10-digit phone matches (both required)
+      const byPhoneWithinName = new Map();
       items.forEach(item => {
-        let placed = false;
-        for (const sg of subGroups) {
-          const sgPhones = new Set(sg.map(x => x.phone10).filter(Boolean));
-          if (!item.phone10 || sgPhones.size === 0 || (sgPhones.size === 1 && sgPhones.has(item.phone10))) {
-            sg.push(item);
-            placed = true;
-            break;
-          }
-        }
-        if (!placed) subGroups.push([item]);
+        if (!item.phone10) return;
+        let arr = byPhoneWithinName.get(item.phone10);
+        if (!arr) { arr = []; byPhoneWithinName.set(item.phone10, arr); }
+        arr.push(item);
       });
+      const subGroups = Array.from(byPhoneWithinName.values());
 
       subGroups.forEach(sg => {
         if (sg.length < 2) return;
@@ -666,22 +661,17 @@
       const byDsp = existingList.find(p => p.dispatchId === dspId || p.id === 'dsp_' + safeDocIdPart(dspId));
       if (byDsp) return { match: byDsp, reason: 'DISPATCH_ID' };
     }
+    const prefixes = parsePrefixList((vyaparState && vyaparState.prefixInput) || pxState.rawInput || DEFAULT_IMPORT_PREFIXES);
+    const nKey = normNameKey(stripCustomPrefixes(cand.name, prefixes));
     const pKey = normPhoneKey(cand.phone);
-    if (pKey) {
-      const byPhone = existingList.find(p => normPhoneKey(p.phone) === pKey);
-      if (byPhone) return { match: byPhone, reason: 'PHONE' };
-    }
-    const nKey = normNameKey(cand.name);
-    if (nKey) {
-      const aKey = normNameKey(cand.address);
-      const byName = existingList.find(p => {
-        if (normNameKey(p.name) !== nKey) return false;
-        const epKey = normPhoneKey(p.phone);
-        if (!pKey || !epKey) return true;
-        return pKey === epKey && (!aKey || !p.address || normNameKey(p.address) === aKey);
-      });
-      if (byName) return { match: byName, reason: 'NAME' };
-    }
+    if (!nKey || !pKey) return null;
+
+    const exactBoth = existingList.find(p => {
+      const epClean = normNameKey(stripCustomPrefixes(p.name, prefixes));
+      const epKey = normPhoneKey(p.phone);
+      return Boolean(epClean && epKey && epClean === nKey && epKey === pKey);
+    });
+    if (exactBoth) return { match: exactBoth, reason: 'NAME_AND_PHONE' };
     return null;
   }
 

@@ -2899,10 +2899,7 @@
   }
 
   function parseWhatsAppOrTextAddresses(rawText) {
-    const text = String(rawText || '').replace(/
-/g, '
-').replace(//g, '
-').trim();
+    const text = String(rawText || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
     if (!text) return [];
     const parties = getActivePartiesList();
     const prefixes = parsePrefixList(DEFAULT_IMPORT_PREFIXES);
@@ -2919,10 +2916,8 @@
     partyNamesSorted.sort((a, b) => b.clean.length - a.clean.length);
 
     // Split into message blocks (supports Android & iOS WhatsApp export formats, or plain lines/blocks)
-    const waHeaderRe = /^(?:\[)?(\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}),?\s+\d{1,2}:\d{2}(?::\d{2})?(?:\s*[ap]m)?(?:\])?\s*(?:-\s*)?([^:
-]{1,60}?):\s*(.*)$/i;
-    const lines = text.split('
-');
+    const waHeaderRe = /^(?:\[)?(\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}),?\s+\d{1,2}:\d{2}(?::\d{2})?(?:\s*[ap]m)?(?:\])?\s*(?:-\s*)?([^:\n]{1,60}?):\s*(.*)$/i;
+    const lines = text.split('\n');
     const isWaExport = lines.slice(0, 25).some(l => waHeaderRe.test(l.trim()));
 
     const blocks = [];
@@ -2938,13 +2933,9 @@
         }
       });
       if (cur) blocks.push(cur);
-    } else if (text.includes('
-
-')) {
-      text.split(/
-{2,}/).forEach(chunk => {
-        const bl = chunk.split('
-').map(x => x.trim()).filter(Boolean);
+    } else if (text.includes('\n\n')) {
+      text.split(/\n{2,}/).forEach(chunk => {
+        const bl = chunk.split('\n').map(x => x.trim()).filter(Boolean);
         if (bl.length) blocks.push({ sender: '', bodyLines: bl });
       });
     } else {
@@ -2954,7 +2945,7 @@
       });
     }
 
-    const addrHintRe = /(FLAT|WING|BLDG|BUILDING|TOWER|FLOOR|SECTOR|PHASE|SOCIETY|SOC|APARTMENT|APT|HEIGHTS|HIGHTS|COUNTY|SILVANA|PRANAM|RESIDENCY|ENCLAVE|PARK|PLAZA|GARDEN|GREEN|NAGAR|CHOWK|ROAD|LANE|NEAR|OPP|BEHIND|CHARHOLI|CHOVISWADI|WADMUKHWADI|BHOSARI|ALANDI|PUNE|ROOM|SHOP|BUNGALOW|ROW\s*HOUSE|PLOT|GATE|BLOCK|[A-Z]\s*[-]?\s*\d{3,4})/i;
+    const addrHintRe = /\b(FLAT|WING|BLDG|BUILDING|TOWER|FLOOR|SECTOR|PHASE|SOCIETY|SOC|APARTMENT|APT|HEIGHTS|HIGHTS|COUNTY|SILVANA|PRANAM|RESIDENCY|ENCLAVE|PARK|PLAZA|GARDEN|GREEN|NAGAR|CHOWK|ROAD|LANE|NEAR|OPP|BEHIND|CHARHOLI|CHOVISWADI|WADMUKHWADI|BHOSARI|ALANDI|PUNE|ROOM|SHOP|BUNGALOW|ROW\s*HOUSE|PLOT|GATE|BLOCK|[A-Z]\s*[-]?\s*\d{3,4})\b/i;
     const noiseLineRe = /^(PICKUP|PICK\s*UP|DROP|DELIVERY|URGENT|TODAY|TOMORROW|DONE|OK|OKAY|YES|NO|THANKS|THANK\s*YOU|PAID|UNPAID|CASH|UPI|G-?PAY|PHONEPE)$/i;
 
     const results = [];
@@ -2963,8 +2954,7 @@
     blocks.forEach(blk => {
       const cleanLines = blk.bodyLines.map(x => x.trim()).filter(Boolean);
       if (!cleanLines.length) return;
-      const fullBody = cleanLines.join('
-');
+      const fullBody = cleanLines.join('\n');
       if (isWhatsAppSystemMsg(fullBody)) return;
 
       const phone = extractIndianPhoneFromText(fullBody);
@@ -3362,9 +3352,7 @@
         if (!AppDB.requireOnline()) return;
         const chosen = addrState.items.filter(it => it.checked && !it.attached && it.targetPartyId && String(it.address || '').trim());
         if (!chosen.length) return;
-        if (!confirm(`Attach addresses to ${chosen.length} selected customer(s)?
-
-Only the Address field will be updated — names, phones & bills stay untouched.`)) return;
+        if (!confirm(`Attach addresses to ${chosen.length} selected customer(s)?\n\nOnly the Address field will be updated — names, phones & bills stay untouched.`)) return;
 
         attachBtn.disabled = true;
         attachBtn.textContent = 'Attaching...';

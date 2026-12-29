@@ -1655,7 +1655,9 @@
 
       const cand = { dispatchId: '', name: g.partyName, phone: g.phone, address: g.address };
       if (!findMatchingParty(cand, existingSnapshot)) {
-        const npKey = normPhoneKey(g.phone) || normNameKey(g.partyName);
+        const pKey = normPhoneKey(g.phone);
+        const nKey = normNameKey(g.partyName);
+        const npKey = pKey ? `${nKey}|${pKey}` : `NO_PHONE|${nKey}|${g.tokenNo || idx}`;
         if (!newPartiesMap.has(npKey)) {
           newPartiesMap.set(npKey, { name: g.partyName, phone: g.phone, address: g.address });
           existingSnapshot.push({ id: '__pending_' + npKey, name: g.partyName, phone: g.phone, address: g.address });
@@ -2819,7 +2821,7 @@
             if (existing) {
               partyId = existing.match.id;
             } else {
-              const cacheKey = pKey || nKey;
+              const cacheKey = pKey ? `${nKey}|${pKey}` : `NO_PHONE|${nKey}|${b.tokenNo || bIdx}`;
               if (partyByKey.has(cacheKey)) {
                 partyId = partyByKey.get(cacheKey);
               } else {

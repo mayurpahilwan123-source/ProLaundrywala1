@@ -73,10 +73,10 @@
     return caps(name).replace(/\s+/g, ' ').trim();
   }
   function hasAvmPrefix(name) {
-    return /^AVM(?:[\s._-]*C)?[\s._-]+\S/i.test(String(name || '').trim());
+    return /^AVM(?:[\s._-]*2)?(?:[\s._-]*C)?[\s._-]+\S/i.test(String(name || '').trim());
   }
   function stripAvmPrefix(name) {
-    return caps(String(name || '').trim().replace(/^AVM(?:[\s._-]*C)?[\s._-]+/i, '')).replace(/\s+/g, ' ').trim();
+    return stripCustomPrefixes(name, parsePrefixList('AVMC, AVM C, AVM 2 C, AVM 2, AVM2, AVM'));
   }
 
   // --- Custom Prefix Stripper + Exact-Name Auto-Club Helpers ---
@@ -316,12 +316,13 @@
       .ie-entry-btn:active { transform: scale(0.95); }
 
       .ie-tabs {
-        display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; margin-bottom: 12px;
+        display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; margin-bottom: 12px;
       }
       .ie-tab {
         height: 36px; border-radius: 10px; border: 1.5px solid var(--brand-border, #DCECEF);
-        background: #fff; color: var(--brand-navy, #062C54);
-        font-family: inherit; font-size: 11.5px; font-weight: 700; cursor: pointer;
+        background: #fff; color: var(--brand-navy, #062C54); padding: 0 2px;
+        font-family: inherit; font-size: 10.5px; font-weight: 700; cursor: pointer;
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
       }
       .ie-tab.active {
         background: var(--brand-navy, #062C54); border-color: var(--brand-navy, #062C54); color: #fff;
@@ -667,6 +668,54 @@
         border-color: var(--brand-teal, #0097A7); background: #E0F7FA; color: var(--brand-navy, #062C54);
         font-weight: 700;
       }
+      .ie-addr-ta {
+        width: 100%; min-height: 82px; padding: 9px 10px; border-radius: 10px;
+        border: 1.5px solid var(--brand-border, #DCECEF); background: #fff;
+        font-family: inherit; font-size: 12px; color: var(--brand-navy, #062C54);
+        box-sizing: border-box; resize: vertical;
+      }
+      .ie-addr-list { max-height: 420px; overflow-y: auto; margin-top: 8px; }
+      .ie-addr-card {
+        border: 1.5px solid #DCECEF; border-radius: 12px; padding: 10px;
+        margin-bottom: 8px; background: #fff; transition: border-color 0.12s ease, background 0.12s ease;
+      }
+      .ie-addr-card.is-sel { border-color: #0097A7; background: #F0FAFC; }
+      .ie-addr-card.is-done { opacity: 0.55; background: #F8FAFC; }
+      .ie-addr-top {
+        display: grid; grid-template-columns: 24px 1fr auto; gap: 8px; align-items: start; cursor: pointer;
+      }
+      .ie-addr-src { font-size: 11.5px; font-weight: 700; color: #062C54; word-break: break-word; }
+      .ie-addr-meta { font-size: 10.5px; color: #64748B; margin-top: 2px; }
+      .ie-addr-edit {
+        width: 100%; height: 34px; padding: 0 9px; margin-top: 7px; border-radius: 8px;
+        border: 1px solid #CBD5E1; background: #fff; font-family: inherit;
+        font-size: 11.5px; font-weight: 600; color: #062C54; box-sizing: border-box;
+      }
+      .ie-addr-match {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        margin-top: 7px; padding: 7px 9px; border-radius: 9px;
+        background: #F8FCFD; border: 1px dashed #B6DCE3;
+      }
+      .ie-addr-mname { font-size: 11.5px; font-weight: 700; color: #062C54; }
+      .ie-addr-msub { font-size: 10px; color: #64748B; margin-top: 1px; }
+      .ie-addr-chg {
+        border: 1px solid #0097A7; background: #fff; color: #0097A7; border-radius: 7px;
+        padding: 4px 8px; font-family: inherit; font-size: 10.5px; font-weight: 700;
+        cursor: pointer; white-space: nowrap; flex-shrink: 0;
+      }
+      .ie-addr-picker {
+        margin-top: 7px; padding: 8px; border-radius: 9px; background: #F1F5F9; border: 1px solid #CBD5E1;
+      }
+      .ie-addr-popt {
+        display: flex; justify-content: space-between; align-items: center; gap: 6px;
+        padding: 6px 8px; margin-top: 4px; border-radius: 7px; background: #fff;
+        border: 1px solid #E2E8F0; cursor: pointer; font-size: 11.5px;
+      }
+      .ie-addr-popt:active { background: #E0F7FA; }
+      .ie-tag.phone { background: #dcfce7; color: #15803d; }
+      .ie-tag.exact { background: #e0f2fe; color: #0369a1; }
+      .ie-tag.sim { background: #fef3c7; color: #b45309; }
+      .ie-tag.none { background: #f1f5f9; color: #64748b; }
     `;
     document.head.appendChild(st);
   }
@@ -1736,16 +1785,27 @@
   // --- Bulk Import Parties Helper ---
   async function bulkAddParties(candidates, sourceTag, progressEl, options = {}) {
     const silent = Boolean(options && options.silent);
+    const skipExistingPhone = Boolean(options && options.skipExistingPhone);
+    const requirePhone = Boolean(options && options.requirePhone);
     if (!AppDB.requireOnline()) return 0;
     const working = (state.partiesLoaded ? state.latestParties : window.AppParties).slice();
+    const existingPhones = new Set();
+    working.forEach(p => {
+      const pk = normPhoneKey(p && p.phone);
+      if (pk) existingPhones.add(pk);
+    });
+
     const toInsert = [];
     candidates.forEach(c => {
       const name = caps(String(c.name || '').trim());
       const phone = cleanPhoneDisplay(c.phone || '');
+      const pKey = normPhoneKey(phone);
       const address = caps(String(c.address || '').trim());
       const notes = caps(String(c.notes || '').trim());
       const openingBalance = round2(c.openingBalance || 0);
       if (!name && !phone) return;
+      if (requirePhone && !pKey) return;
+      if (skipExistingPhone && pKey && existingPhones.has(pKey)) return;
       const cand = { dispatchId: '', name: name || ('CUSTOMER ' + phone.slice(-4)), phone, address };
       if (findMatchingParty(cand, working)) return;
       const docData = {
@@ -1760,6 +1820,7 @@
       };
       toInsert.push(docData);
       working.push({ id: '__new_' + toInsert.length, ...docData });
+      if (pKey) existingPhones.add(pKey);
     });
 
     if (!toInsert.length) {
@@ -1768,13 +1829,23 @@
     }
 
     let done = 0;
+    const createdLocal = [];
     for (let i = 0; i < toInsert.length; i += 350) {
       const chunk = toInsert.slice(i, i + 350);
       const batch = AppDB.db.batch();
-      chunk.forEach(d => batch.set(AppDB.collections.parties.doc(), d));
+      chunk.forEach(d => {
+        const ref = AppDB.collections.parties.doc();
+        batch.set(ref, d);
+        createdLocal.push({ id: ref.id, ...d });
+      });
       await batch.commit();
       done += chunk.length;
       if (progressEl) progressEl.textContent = `Imported ${done} / ${toInsert.length}...`;
+    }
+    if (createdLocal.length && window.AppCustomerDB && typeof AppCustomerDB.syncParty === 'function') {
+      setTimeout(() => {
+        createdLocal.forEach(p => { try { AppCustomerDB.syncParty(p); } catch {} });
+      }, 250);
     }
     toast(`Imported ${done} customer${done === 1 ? '' : 's'}`);
     return done;
@@ -2082,6 +2153,7 @@
       <div class="mod-body" style="padding-bottom:44px;">
         <div class="ie-tabs" id="ie-tabs">
           <button type="button" class="ie-tab" data-iet="contacts">Contacts</button>
+          <button type="button" class="ie-tab" data-iet="addresses">Address</button>
           <button type="button" class="ie-tab" data-iet="vyapar">Vyapar</button>
           <button type="button" class="ie-tab" data-iet="items">Items</button>
           <button type="button" class="ie-tab" data-iet="backup">Backup</button>
@@ -2112,6 +2184,7 @@
 
     if (state.activeTab === 'dispatch') renderDispatchTab(host);
     else if (state.activeTab === 'contacts') renderContactsTab(host);
+    else if (state.activeTab === 'addresses') renderAddressesTab(host);
     else if (state.activeTab === 'vyapar') renderVyaparTab(host);
     else if (state.activeTab === 'items') renderItemsTab(host);
     else renderBackupTab(host);
@@ -2286,6 +2359,8 @@
     function stageContacts(rawList, saveRaw = true) {
       if (saveRaw) lastRawContacts = Array.isArray(rawList) ? rawList.slice() : [];
       const existing = (state.partiesLoaded ? state.latestParties : window.AppParties).slice();
+      const existingPhones = new Set();
+      existing.forEach(p => { const pk = normPhoneKey(p && p.phone); if (pk) existingPhones.add(pk); });
       const seenLocal = new Set();
       pendingContacts = [];
       let skippedNonAvm = 0;
@@ -2307,7 +2382,8 @@
         const key = normPhoneKey(phone) || normNameKey(name);
         if (seenLocal.has(key)) return;
         seenLocal.add(key);
-        const dup = Boolean(findMatchingParty({ dispatchId: '', name, phone, address }, existing));
+        const pKeyCheck = normPhoneKey(phone);
+        const dup = Boolean((pKeyCheck && existingPhones.has(pKeyCheck)) || findMatchingParty({ dispatchId: '', name, phone, address }, existing));
         pendingContacts.push({
           name: name || ('CONTACT ' + phone.slice(-4)),
           phone, address, notes, openingBalance,
@@ -2726,10 +2802,623 @@
         const btn = host.querySelector('#ie-ct-import');
         const prog = host.querySelector('#ie-ct-progress');
         btn.disabled = true; btn.textContent = 'Importing...';
-        await bulkAddParties(chosen, 'CONTACT', prog);
+        await bulkAddParties(chosen, 'CONTACT', prog, { skipExistingPhone: true });
         pendingContacts = [];
         lastRawContacts = [];
         renderContactsTab(host);
+      };
+    }
+  }
+
+  // --- Manual Address Import & One-Tap Attach (WhatsApp .txt / Excel / CSV / JSON / Paste) ---
+  const addrState = {
+    sourceLabel: '',
+    pasteText: '',
+    items: [],             // [{ id, srcName, srcPhone, address, targetPartyId, matchType, checked, attached }]
+    filter: 'ALL',         // 'ALL' | 'MATCHED' | 'SELECTED'
+    search: '',
+    skipHasAddress: true,
+    pickerItemId: null,
+    pickerQuery: ''
+  };
+
+  function getActivePartiesList() {
+    return (state.partiesLoaded ? state.latestParties : window.AppParties || []).slice();
+  }
+
+  function tokenizeNameForMatch(name) {
+    const cleaned = stripCustomPrefixes(name, parsePrefixList(DEFAULT_IMPORT_PREFIXES));
+    return cleaned
+      .replace(/[^A-Z0-9 ]+/g, ' ')
+      .split(/\s+/)
+      .filter(w => w.length >= 2 && !/^\d+$/.test(w));
+  }
+
+  function suggestPartyForAddress(srcName, srcPhone, parties) {
+    const pKey = normPhoneKey(srcPhone);
+    const prefixes = parsePrefixList(DEFAULT_IMPORT_PREFIXES);
+    const cleanSrc = normNameKey(stripCustomPrefixes(srcName, prefixes));
+
+    if (pKey) {
+      const byPhone = parties.find(p => normPhoneKey(p.phone) === pKey);
+      if (byPhone) return { party: byPhone, matchType: 'PHONE' };
+    }
+    if (cleanSrc) {
+      const exact = parties.find(p => normNameKey(stripCustomPrefixes(p.name, prefixes)) === cleanSrc);
+      if (exact) return { party: exact, matchType: 'EXACT' };
+
+      const srcTokens = tokenizeNameForMatch(cleanSrc);
+      if (srcTokens.length) {
+        let best = null;
+        let bestScore = 0;
+        parties.forEach(p => {
+          const pClean = normNameKey(stripCustomPrefixes(p.name, prefixes));
+          if (!pClean) return;
+          if (cleanSrc.length >= 4 && (pClean.includes(cleanSrc) || cleanSrc.includes(pClean))) {
+            const sc = 0.85;
+            if (sc > bestScore) { bestScore = sc; best = p; }
+            return;
+          }
+          const pTokens = tokenizeNameForMatch(pClean);
+          if (!pTokens.length) return;
+          let hits = 0;
+          srcTokens.forEach(t => { if (pTokens.includes(t)) hits++; });
+          if (!hits) return;
+          const score = hits / Math.max(srcTokens.length, pTokens.length);
+          if (score > bestScore && (hits >= 2 || (hits === 1 && srcTokens[0].length >= 4 && score >= 0.5))) {
+            bestScore = score;
+            best = p;
+          }
+        });
+        if (best) return { party: best, matchType: 'SIMILAR' };
+      }
+    }
+    return { party: null, matchType: 'NONE' };
+  }
+
+  function extractIndianPhoneFromText(text) {
+    const m = String(text || '').match(/(?:\+?91[\s.-]?)?([6-9]\d{4}[\s.-]?\d{5})/);
+    if (!m) return '';
+    return cleanPhoneDisplay(m[1]);
+  }
+
+  function isWhatsAppSystemMsg(body) {
+    const low = String(body || '').trim().toLowerCase();
+    if (!low) return true;
+    return (
+      low.includes('messages and calls are end-to-end encrypted') ||
+      low === '<media omitted>' ||
+      low.includes('image omitted') ||
+      low.includes('video omitted') ||
+      low.includes('audio omitted') ||
+      low.includes('sticker omitted') ||
+      low.includes('this message was deleted') ||
+      low.includes('you deleted this message') ||
+      /^(created group|added |removed |left$|joined using|changed the subject|changed this group)/.test(low)
+    );
+  }
+
+  function parseWhatsAppOrTextAddresses(rawText) {
+    const text = String(rawText || '').replace(/
+/g, '
+').replace(//g, '
+').trim();
+    if (!text) return [];
+    const parties = getActivePartiesList();
+    const prefixes = parsePrefixList(DEFAULT_IMPORT_PREFIXES);
+
+    // Pre-index party names (>= 4 chars) & phones to recognize customers inside freeform WhatsApp messages
+    const partyByPhone = new Map();
+    const partyNamesSorted = [];
+    parties.forEach(p => {
+      const pk = normPhoneKey(p.phone);
+      if (pk && !partyByPhone.has(pk)) partyByPhone.set(pk, p);
+      const cn = normNameKey(stripCustomPrefixes(p.name, prefixes));
+      if (cn.length >= 4) partyNamesSorted.push({ clean: cn, party: p });
+    });
+    partyNamesSorted.sort((a, b) => b.clean.length - a.clean.length);
+
+    // Split into message blocks (supports Android & iOS WhatsApp export formats, or plain lines/blocks)
+    const waHeaderRe = /^(?:\[)?(\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}),?\s+\d{1,2}:\d{2}(?::\d{2})?(?:\s*[ap]m)?(?:\])?\s*(?:-\s*)?([^:
+]{1,60}?):\s*(.*)$/i;
+    const lines = text.split('
+');
+    const isWaExport = lines.slice(0, 25).some(l => waHeaderRe.test(l.trim()));
+
+    const blocks = [];
+    if (isWaExport) {
+      let cur = null;
+      lines.forEach(line => {
+        const m = line.match(waHeaderRe);
+        if (m) {
+          if (cur) blocks.push(cur);
+          cur = { sender: m[2].trim(), bodyLines: [m[3].trim()] };
+        } else if (cur) {
+          cur.bodyLines.push(line.trim());
+        }
+      });
+      if (cur) blocks.push(cur);
+    } else if (text.includes('
+
+')) {
+      text.split(/
+{2,}/).forEach(chunk => {
+        const bl = chunk.split('
+').map(x => x.trim()).filter(Boolean);
+        if (bl.length) blocks.push({ sender: '', bodyLines: bl });
+      });
+    } else {
+      lines.forEach(l => {
+        const t = l.trim();
+        if (t) blocks.push({ sender: '', bodyLines: [t] });
+      });
+    }
+
+    const addrHintRe = /(FLAT|WING|BLDG|BUILDING|TOWER|FLOOR|SECTOR|PHASE|SOCIETY|SOC|APARTMENT|APT|HEIGHTS|HIGHTS|COUNTY|SILVANA|PRANAM|RESIDENCY|ENCLAVE|PARK|PLAZA|GARDEN|GREEN|NAGAR|CHOWK|ROAD|LANE|NEAR|OPP|BEHIND|CHARHOLI|CHOVISWADI|WADMUKHWADI|BHOSARI|ALANDI|PUNE|ROOM|SHOP|BUNGALOW|ROW\s*HOUSE|PLOT|GATE|BLOCK|[A-Z]\s*[-]?\s*\d{3,4})/i;
+    const noiseLineRe = /^(PICKUP|PICK\s*UP|DROP|DELIVERY|URGENT|TODAY|TOMORROW|DONE|OK|OKAY|YES|NO|THANKS|THANK\s*YOU|PAID|UNPAID|CASH|UPI|G-?PAY|PHONEPE)$/i;
+
+    const results = [];
+    const seen = new Set();
+
+    blocks.forEach(blk => {
+      const cleanLines = blk.bodyLines.map(x => x.trim()).filter(Boolean);
+      if (!cleanLines.length) return;
+      const fullBody = cleanLines.join('
+');
+      if (isWhatsAppSystemMsg(fullBody)) return;
+
+      const phone = extractIndianPhoneFromText(fullBody);
+      let name = '';
+      let addressParts = [];
+
+      // Check labeled lines first (Name: ..., Address: ..., Flat: ..., Society: ...)
+      let hasLabels = false;
+      cleanLines.forEach(l => {
+        const lm = l.match(/^(name|customer|party|client)\s*[:\-]\s*(.+)$/i);
+        const am = l.match(/^(address|add|addr|flat|wing|society|location|building)\s*[:\-]\s*(.+)$/i);
+        if (lm) { name = lm[2].trim(); hasLabels = true; }
+        else if (am) { addressParts.push(am[2].trim()); hasLabels = true; }
+      });
+
+      if (!hasLabels) {
+        if (cleanLines.length === 1) {
+          const single = cleanLines[0];
+          // Format: "Name - Address" or "Name | Address" or "Name : Address"
+          const sepM = single.match(/^([^|\-:,]{2,45})\s*(?:\||-|:|,)\s*(.+)$/);
+          if (sepM) {
+            const left = sepM[1].replace(/(?:\+?91[\s.-]?)?[6-9]\d{4}[\s.-]?\d{5}/g, '').trim();
+            const right = sepM[2].replace(/(?:\+?91[\s.-]?)?[6-9]\d{4}[\s.-]?\d{5}/g, '').trim();
+            if (left && right && (addrHintRe.test(right) || !isWaExport)) {
+              name = left;
+              addressParts = [right];
+            }
+          }
+        } else {
+          // Multi-line block: strip pure noise & pure phone lines
+          const useful = cleanLines
+            .map(l => l.replace(/(?:\+?91[\s.-]?)?[6-9]\d{4}[\s.-]?\d{5}/g, '').trim())
+            .filter(l => l && !noiseLineRe.test(l) && !/^https?:\/\//i.test(l));
+          if (useful.length >= 2) {
+            name = useful[0];
+            addressParts = useful.slice(1);
+          } else if (useful.length === 1 && addrHintRe.test(useful[0])) {
+            addressParts = [useful[0]];
+          }
+        }
+      }
+
+      // If WhatsApp export & still no name/address found, try matching known party name/phone inside message
+      if (isWaExport && !addressParts.length && addrHintRe.test(fullBody)) {
+        const upBody = caps(fullBody);
+        if (phone && partyByPhone.has(normPhoneKey(phone))) {
+          name = partyByPhone.get(normPhoneKey(phone)).name;
+        } else {
+          const hit = partyNamesSorted.find(item => upBody.includes(item.clean));
+          if (hit) name = hit.clean;
+        }
+        const strippedBody = cleanLines
+          .map(l => l.replace(/(?:\+?91[\s.-]?)?[6-9]\d{4}[\s.-]?\d{5}/g, '').trim())
+          .filter(l => l && !noiseLineRe.test(l) && !/^https?:\/\//i.test(l))
+          .join(', ');
+        if (strippedBody.length >= 5) addressParts = [strippedBody];
+      }
+
+      if (!name && blk.sender && addressParts.length) {
+        name = blk.sender;
+      }
+
+      const finalAddr = caps(addressParts.join(', ').replace(/\s+/g, ' ').replace(/^[,.\-\s]+|[,.\-\s]+$/g, '').trim());
+      const finalName = caps(name.replace(/\s+/g, ' ').trim());
+      if (!finalAddr || finalAddr.length < 4) return;
+      if (isWaExport && !addrHintRe.test(finalAddr) && !hasLabels && !phone) return;
+
+      const dedupKey = `${normPhoneKey(phone)}|${normNameKey(finalName)}|${finalAddr}`;
+      if (seen.has(dedupKey)) return;
+      seen.add(dedupKey);
+      results.push({ srcName: finalName, srcPhone: phone, address: finalAddr });
+    });
+
+    return results;
+  }
+
+  function parseSpreadsheetAddresses(rows) {
+    if (!Array.isArray(rows) || rows.length < 2) return [];
+    const hIdx = findHeaderRowIndex(rows);
+    const headers = rows[hIdx] || [];
+    const norms = headers.map(normalizeHeader);
+    const colMap = autoMapColumns(headers);
+    const flatIdx = norms.findIndex(h => h === 'flat' || h === 'flat no' || h === 'wing' || h === 'flat wing');
+    const socIdx = norms.findIndex(h => h === 'society' || h === 'society address' || h === 'building' || h === 'area');
+
+    const results = [];
+    const seen = new Set();
+    rows.slice(hIdx + 1).forEach(r => {
+      const name = caps(colMap.partyName != null ? (r[colMap.partyName] || '') : (r[0] || '')).replace(/\s+/g, ' ').trim();
+      const phone = cleanPhoneDisplay(colMap.phone != null ? (r[colMap.phone] || '') : '');
+      let addr = colMap.address != null ? String(r[colMap.address] || '').trim() : '';
+      if (!addr && (flatIdx !== -1 || socIdx !== -1)) {
+        addr = [flatIdx !== -1 ? String(r[flatIdx] || '').trim() : '', socIdx !== -1 ? String(r[socIdx] || '').trim() : '']
+          .filter(Boolean).join(', ');
+      }
+      addr = caps(addr).replace(/\s+/g, ' ').trim();
+      if (!addr || (!name && !phone)) return;
+      const key = `${normPhoneKey(phone)}|${normNameKey(name)}|${addr}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      results.push({ srcName: name, srcPhone: phone, address: addr });
+    });
+    return results;
+  }
+
+  function stageAddressCandidates(rawEntries, label) {
+    const parties = getActivePartiesList();
+    const orderRank = { PHONE: 1, EXACT: 2, SIMILAR: 3, NONE: 4 };
+    addrState.sourceLabel = label || 'Pasted Text';
+    addrState.pickerItemId = null;
+    addrState.pickerQuery = '';
+    addrState.items = (rawEntries || []).map((entry, idx) => {
+      const sug = suggestPartyForAddress(entry.srcName, entry.srcPhone, parties);
+      return {
+        id: 'adr_' + idx + '_' + Date.now(),
+        srcName: entry.srcName || '',
+        srcPhone: entry.srcPhone || '',
+        address: caps(entry.address || '').replace(/\s+/g, ' ').trim(),
+        targetPartyId: sug.party ? sug.party.id : '',
+        matchType: sug.matchType,
+        checked: false, // ZERO-RISK: user explicitly taps to select each match
+        attached: false
+      };
+    });
+    addrState.items.sort((a, b) => (orderRank[a.matchType] || 9) - (orderRank[b.matchType] || 9));
+  }
+
+  function renderAddressesTab(host) {
+    const parties = getActivePartiesList();
+    const partyById = new Map(parties.map(p => [p.id, p]));
+    const totalWithAddr = parties.filter(p => String(p.address || '').trim().length > 0).length;
+    const totalMissingAddr = Math.max(0, parties.length - totalWithAddr);
+
+    const visibleItems = addrState.items.filter(it => {
+      const tgt = it.targetPartyId ? partyById.get(it.targetPartyId) : null;
+      if (addrState.skipHasAddress && tgt && String(tgt.address || '').trim() && !it.checked && !it.attached) {
+        return false;
+      }
+      if (addrState.filter === 'MATCHED' && !it.targetPartyId) return false;
+      if (addrState.filter === 'SELECTED' && !it.checked) return false;
+      if (addrState.search) {
+        const q = addrState.search.toUpperCase();
+        const hay = `${it.srcName} ${it.srcPhone} ${it.address} ${tgt ? tgt.name + ' ' + (tgt.phone || '') : ''}`.toUpperCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const selectedItems = addrState.items.filter(it => it.checked && !it.attached && it.targetPartyId && it.address);
+    const matchedCount = addrState.items.filter(it => Boolean(it.targetPartyId)).length;
+
+    const badgeHtml = (mt, attached) => {
+      if (attached) return `<span class="ie-tag new">ATTACHED ✓</span>`;
+      if (mt === 'PHONE') return `<span class="ie-tag phone">PHONE MATCH</span>`;
+      if (mt === 'EXACT') return `<span class="ie-tag exact">EXACT NAME</span>`;
+      if (mt === 'SIMILAR') return `<span class="ie-tag sim">SIMILAR</span>`;
+      return `<span class="ie-tag none">PICK PARTY</span>`;
+    };
+
+    host.innerHTML = `
+      <div class="ie-card">
+        <h4>Import &amp; Attach Customer Addresses</h4>
+        <p class="ie-muted">Upload your <strong>WhatsApp Group Chat (.txt)</strong>, <strong>Excel / CSV</strong>, or <strong>old JSON Backup</strong> — or paste messages below. Nothing saves automatically: tap each match to select, edit if needed, and attach in one go.</p>
+        <div class="ie-kpis">
+          <div class="ie-kpi"><small>Total Parties</small><strong>${parties.length}</strong></div>
+          <div class="ie-kpi"><small>Have Address</small><strong>${totalWithAddr}</strong></div>
+          <div class="ie-kpi"><small>Missing Address</small><strong>${totalMissingAddr}</strong></div>
+        </div>
+        <button type="button" class="ie-btn orange full" id="ie-adr-file-btn">Upload WhatsApp .TXT / Excel / CSV / JSON</button>
+        <input type="file" id="ie-adr-file-inp" class="ie-file-input" accept=".txt,.xlsx,.xls,.csv,.json,text/plain,text/csv,application/json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" />
+        <div style="margin-top:10px;">
+          <textarea id="ie-adr-paste" class="ie-addr-ta" placeholder="Or paste WhatsApp messages / addresses here...&#10;Example:&#10;Rajesh Patil - B-402 Silvana County, Charholi&#10;9822000001">${esc(addrState.pasteText)}</textarea>
+          <button type="button" class="ie-btn navy full" id="ie-adr-scan-btn">Scan Pasted Text &amp; Suggest Matches</button>
+        </div>
+      </div>
+
+      ${addrState.items.length ? `
+        <div class="ie-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
+            <h4 style="margin:0;">Review Matches (${addrState.items.length})</h4>
+            <button type="button" class="ie-exp-qbtn" id="ie-adr-clear">Clear</button>
+          </div>
+          <div class="ie-muted" style="margin-bottom:8px;">Source: <strong>${esc(addrState.sourceLabel)}</strong> • Suggested: <strong>${matchedCount}</strong> • Selected: <strong>${selectedItems.length}</strong></div>
+
+          <div class="ie-bk-chips" id="ie-adr-flts" style="margin-bottom:6px;">
+            <button type="button" class="ie-bk-chip ${addrState.filter === 'ALL' ? 'active' : ''}" data-af="ALL">All (${addrState.items.length})</button>
+            <button type="button" class="ie-bk-chip ${addrState.filter === 'MATCHED' ? 'active' : ''}" data-af="MATCHED">Suggested (${matchedCount})</button>
+            <button type="button" class="ie-bk-chip ${addrState.filter === 'SELECTED' ? 'active' : ''}" data-af="SELECTED">Selected (${selectedItems.length})</button>
+          </div>
+
+          <input type="text" id="ie-adr-search" class="ie-input" value="${esc(addrState.search)}" placeholder="Filter by customer name, phone or society..." style="height:36px;margin-bottom:6px;" />
+
+          <div class="ie-toggle-row" style="padding:6px 0 8px;">
+            <span>Hide parties that already have an address</span>
+            <input type="checkbox" id="ie-adr-skiphas" ${addrState.skipHasAddress ? 'checked' : ''} style="width:17px;height:17px;accent-color:#0097A7;" />
+          </div>
+
+          <div class="ie-addr-list" id="ie-adr-list">
+            ${visibleItems.length ? visibleItems.slice(0, 120).map(it => {
+              const tgt = it.targetPartyId ? partyById.get(it.targetPartyId) : null;
+              const isPickerOpen = addrState.pickerItemId === it.id;
+              let pickerHtml = '';
+              if (isPickerOpen) {
+                const pq = addrState.pickerQuery.trim().toUpperCase();
+                const opts = parties.filter(p => {
+                  if (!pq) return true;
+                  return caps(p.name).includes(pq) || String(p.phone || '').includes(pq);
+                }).slice(0, 12);
+                pickerHtml = `
+                  <div class="ie-addr-picker" data-nopick="1">
+                    <input type="text" class="ie-input ie-adr-psearch" data-pid="${it.id}" value="${esc(addrState.pickerQuery)}" placeholder="Type customer name or phone..." style="height:34px;font-size:11.5px;" />
+                    ${opts.length ? opts.map(p => `
+                      <div class="ie-addr-popt" data-pick-item="${it.id}" data-pick-party="${p.id}">
+                        <div style="min-width:0;">
+                          <div style="font-weight:700;color:#062C54;">${esc(caps(p.name))}</div>
+                          <div style="font-size:10px;color:#64748B;">${esc(p.phone || 'No phone')}${p.address ? ' • Has: ' + esc(p.address) : ''}</div>
+                        </div>
+                        <span class="ie-tag new">SELECT</span>
+                      </div>`).join('') : '<div class="ie-muted" style="text-align:center;margin:6px 0 0;">No matching party</div>'}
+                  </div>`;
+              }
+              return `
+                <div class="ie-addr-card ${it.checked ? 'is-sel' : ''} ${it.attached ? 'is-done' : ''}" data-aid="${it.id}">
+                  <div class="ie-addr-top" data-atog="${it.id}">
+                    <input type="checkbox" ${it.checked ? 'checked' : ''} ${it.attached ? 'disabled' : ''} style="width:18px;height:18px;accent-color:#0097A7;pointer-events:none;margin-top:1px;" />
+                    <div style="min-width:0;">
+                      <div class="ie-addr-src">${esc(it.srcName || 'UNNAMED MESSAGE')}</div>
+                      <div class="ie-addr-meta">${esc(it.srcPhone || 'No phone in message')}</div>
+                    </div>
+                    ${badgeHtml(it.matchType, it.attached)}
+                  </div>
+                  <input type="text" class="ie-addr-edit" data-aedit="${it.id}" data-caps="1" value="${esc(it.address)}" ${it.attached ? 'disabled' : ''} placeholder="Address to attach..." />
+                  <div class="ie-addr-match">
+                    <div style="min-width:0;">
+                      <div class="ie-addr-mname">${tgt ? '→ ' + esc(caps(tgt.name)) : '→ No party selected'}</div>
+                      <div class="ie-addr-msub">${tgt ? esc(tgt.phone || 'No phone') + (tgt.address ? ' • Current: ' + esc(tgt.address) : ' • Current: Empty') : 'Tap Pick Party to link manually'}</div>
+                    </div>
+                    ${it.attached ? '' : `<button type="button" class="ie-addr-chg" data-achg="${it.id}">${tgt ? 'Change' : 'Pick Party'}</button>`}
+                  </div>
+                  ${pickerHtml}
+                </div>`;
+            }).join('') : `<div class="ie-muted" style="text-align:center;padding:16px 6px;">No items in this filter.</div>`}
+            ${visibleItems.length > 120 ? `<div class="ie-muted" style="text-align:center;padding:8px;">Showing first 120 of ${visibleItems.length} — use search filter above to narrow down.</div>` : ''}
+          </div>
+
+          <button type="button" class="ie-btn orange full" id="ie-adr-attach-btn" ${selectedItems.length ? '' : 'disabled'}>
+            Attach ${selectedItems.length} Selected Address${selectedItems.length === 1 ? '' : 'es'}
+          </button>
+          <div class="ie-progress" id="ie-adr-progress"></div>
+        </div>` : ''}
+    `;
+
+    const fileInp = host.querySelector('#ie-adr-file-inp');
+    host.querySelector('#ie-adr-file-btn').onclick = () => fileInp.click();
+    fileInp.onchange = async (e) => {
+      const file = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (!file) return;
+      try {
+        const lower = file.name.toLowerCase();
+        let extracted = [];
+        if (lower.endsWith('.json')) {
+          const parsed = JSON.parse(await file.text());
+          const plist = (parsed && parsed.collections && Array.isArray(parsed.collections.parties))
+            ? parsed.collections.parties.map(x => x && x.data ? x.data : x)
+            : (Array.isArray(parsed) ? parsed : []);
+          plist.forEach(p => {
+            const addr = caps(String((p && p.address) || '').trim());
+            if (!addr) return;
+            extracted.push({ srcName: caps((p && p.name) || ''), srcPhone: cleanPhoneDisplay((p && p.phone) || ''), address: addr });
+          });
+        } else if (lower.endsWith('.xlsx') || lower.endsWith('.xls') || lower.endsWith('.csv')) {
+          const sp = await readSpreadsheetFile(file);
+          extracted = parseSpreadsheetAddresses(sp.rows || []);
+        } else {
+          const txt = await file.text();
+          extracted = parseWhatsAppOrTextAddresses(txt);
+        }
+        if (!extracted.length) {
+          toast('No addresses found in file — try pasting lines directly');
+          return;
+        }
+        stageAddressCandidates(extracted, file.name);
+        toast(`Found ${extracted.length} address${extracted.length === 1 ? '' : 'es'} — tap to select & attach`);
+        renderAddressesTab(host);
+      } catch (err) {
+        toast((err && err.message) ? err.message : 'Could not read address file');
+      }
+    };
+
+    const pasteTa = host.querySelector('#ie-adr-paste');
+    if (pasteTa) pasteTa.oninput = () => { addrState.pasteText = pasteTa.value; };
+    host.querySelector('#ie-adr-scan-btn').onclick = () => {
+      const raw = pasteTa ? pasteTa.value : addrState.pasteText;
+      addrState.pasteText = raw;
+      const extracted = parseWhatsAppOrTextAddresses(raw);
+      if (!extracted.length) {
+        toast('No addresses detected — use "Name - Address" or multi-line blocks');
+        return;
+      }
+      stageAddressCandidates(extracted, 'Pasted Text');
+      toast(`Found ${extracted.length} address${extracted.length === 1 ? '' : 'es'} — tap to select & attach`);
+      renderAddressesTab(host);
+    };
+
+    if (addrState.items.length) {
+      host.querySelector('#ie-adr-clear').onclick = () => {
+        addrState.items = [];
+        addrState.pickerItemId = null;
+        addrState.search = '';
+        renderAddressesTab(host);
+      };
+      host.querySelector('#ie-adr-flts').onclick = (e) => {
+        const b = e.target.closest('[data-af]');
+        if (!b) return;
+        addrState.filter = b.dataset.af;
+        renderAddressesTab(host);
+      };
+      const srchInp = host.querySelector('#ie-adr-search');
+      if (srchInp) {
+        srchInp.oninput = () => {
+          addrState.search = srchInp.value;
+          renderAddressesTab(host);
+          const next = host.querySelector('#ie-adr-search');
+          if (next) { next.focus(); next.setSelectionRange(next.value.length, next.value.length); }
+        };
+      }
+      host.querySelector('#ie-adr-skiphas').onchange = (e) => {
+        addrState.skipHasAddress = Boolean(e.target.checked);
+        renderAddressesTab(host);
+      };
+
+      host.querySelectorAll('[data-atog]').forEach(el => {
+        el.onclick = () => {
+          const item = addrState.items.find(x => x.id === el.dataset.atog);
+          if (!item || item.attached) return;
+          if (!item.targetPartyId) {
+            addrState.pickerItemId = item.id;
+            addrState.pickerQuery = item.srcName || item.srcPhone || '';
+            renderAddressesTab(host);
+            return;
+          }
+          item.checked = !item.checked;
+          renderAddressesTab(host);
+        };
+      });
+
+      host.querySelectorAll('[data-aedit]').forEach(inp => {
+        inp.oninput = () => {
+          const item = addrState.items.find(x => x.id === inp.dataset.aedit);
+          if (item) item.address = caps(inp.value);
+        };
+      });
+
+      host.querySelectorAll('[data-achg]').forEach(btn => {
+        btn.onclick = (e) => {
+          e.stopPropagation();
+          const item = addrState.items.find(x => x.id === btn.dataset.achg);
+          if (!item) return;
+          if (addrState.pickerItemId === item.id) {
+            addrState.pickerItemId = null;
+          } else {
+            addrState.pickerItemId = item.id;
+            addrState.pickerQuery = '';
+          }
+          renderAddressesTab(host);
+        };
+      });
+
+      host.querySelectorAll('.ie-adr-psearch').forEach(inp => {
+        inp.oninput = () => {
+          addrState.pickerQuery = inp.value;
+          renderAddressesTab(host);
+          const next = host.querySelector('.ie-adr-psearch');
+          if (next) { next.focus(); next.setSelectionRange(next.value.length, next.value.length); }
+        };
+      });
+
+      host.querySelectorAll('[data-pick-party]').forEach(opt => {
+        opt.onclick = () => {
+          const item = addrState.items.find(x => x.id === opt.dataset.pickItem);
+          if (!item) return;
+          item.targetPartyId = opt.dataset.pickParty;
+          item.matchType = 'EXACT';
+          item.checked = true;
+          addrState.pickerItemId = null;
+          addrState.pickerQuery = '';
+          renderAddressesTab(host);
+        };
+      });
+
+      const attachBtn = host.querySelector('#ie-adr-attach-btn');
+      const progEl = host.querySelector('#ie-adr-progress');
+      attachBtn.onclick = async () => {
+        if (!AppDB.requireOnline()) return;
+        const chosen = addrState.items.filter(it => it.checked && !it.attached && it.targetPartyId && String(it.address || '').trim());
+        if (!chosen.length) return;
+        if (!confirm(`Attach addresses to ${chosen.length} selected customer(s)?
+
+Only the Address field will be updated — names, phones & bills stay untouched.`)) return;
+
+        attachBtn.disabled = true;
+        attachBtn.textContent = 'Attaching...';
+        try {
+          const ops = [];
+          const updatedLocal = [];
+          chosen.forEach(it => {
+            const p = partyById.get(it.targetPartyId);
+            if (!p) return;
+            const cleanAddr = caps(String(it.address || '').trim());
+            ops.push({
+              ref: AppDB.collections.parties.doc(p.id),
+              data: { address: cleanAddr, updatedAt: AppDB.serverTimestamp() }
+            });
+            updatedLocal.push({ ...p, address: cleanAddr });
+          });
+
+          let done = 0;
+          for (let i = 0; i < ops.length; i += 150) {
+            const chunk = ops.slice(i, i + 150);
+            const batch = AppDB.db.batch();
+            chunk.forEach(op => batch.set(op.ref, op.data, { merge: true }));
+            await batch.commit();
+            done += chunk.length;
+            if (progEl) progEl.textContent = `Saving ${done} / ${ops.length}...`;
+            await new Promise(r => setTimeout(r, 15));
+          }
+
+          if (updatedLocal.length) {
+            if (AppDB.partiesSync && typeof AppDB.partiesSync.bulkUpdateLocal === 'function') {
+              AppDB.partiesSync.bulkUpdateLocal(updatedLocal, []);
+            } else {
+              const uMap = new Map(updatedLocal.map(u => [u.id, u]));
+              window.AppParties = (window.AppParties || []).map(p => uMap.get(p.id) || p);
+            }
+            if (window.AppCustomerDB && typeof AppCustomerDB.syncParty === 'function') {
+              setTimeout(() => {
+                updatedLocal.forEach(p => { try { AppCustomerDB.syncParty(p); } catch {} });
+              }, 200);
+            }
+          }
+
+          chosen.forEach(it => { it.attached = true; it.checked = false; });
+          if (progEl) progEl.textContent = '';
+          toast(`Attached ${updatedLocal.length} address${updatedLocal.length === 1 ? '' : 'es'}!`);
+          renderAddressesTab(host);
+        } catch (err) {
+          console.error('[AttachAddresses] failed:', err);
+          attachBtn.disabled = false;
+          attachBtn.textContent = `Attach ${chosen.length} Selected Address${chosen.length === 1 ? '' : 'es'}`;
+          const reason = (err && (err.code || err.message)) ? String(err.code || err.message).slice(0, 80) : 'unknown error';
+          if (progEl) progEl.textContent = `Error: ${reason}`;
+          toast(`Failed: ${reason}`);
+        }
       };
     }
   }
@@ -4692,18 +5381,29 @@
       }
       const res = await plugin.getContacts({ projection: { name: true, phones: true } });
       const list = (res && Array.isArray(res.contacts)) ? res.contacts : [];
+      const existingPhones = new Set();
+      (state.partiesLoaded ? state.latestParties : window.AppParties || []).forEach(p => {
+        const pk = normPhoneKey(p && p.phone);
+        if (pk) existingPhones.add(pk);
+      });
       const candidates = [];
       list.forEach(ct => {
         const rawName = (ct.name && (ct.name.display || ct.name.given)) || '';
         if (!hasAvmPrefix(rawName)) return;
         const cleanName = stripAvmPrefix(rawName);
-        const ph = (Array.isArray(ct.phones) && ct.phones[0] && ct.phones[0].number) ? ct.phones[0].number : '';
-        if (cleanName || ph) {
+        const phonesArr = Array.isArray(ct.phones) ? ct.phones : [];
+        const validPhones = phonesArr.map(x => cleanPhoneDisplay(x && x.number)).filter(Boolean);
+        if (!validPhones.length) return;
+        // Skip if ANY phone on this contact already exists on an imported/clubbed party
+        if (validPhones.some(ph => existingPhones.has(normPhoneKey(ph)))) return;
+        const ph = validPhones[0];
+        if (cleanName && ph) {
           candidates.push({ name: cleanName, phone: ph, address: '', notes: '', openingBalance: 0 });
+          existingPhones.add(normPhoneKey(ph));
         }
       });
       if (candidates.length) {
-        const added = await bulkAddParties(candidates, 'PHONE_AVM', null, { silent: true });
+        const added = await bulkAddParties(candidates, 'PHONE_AVM', null, { silent: true, skipExistingPhone: true, requirePhone: true });
         return { added, supported: true };
       }
       return { added: 0, supported: true };

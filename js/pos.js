@@ -2053,6 +2053,9 @@
 
     const total = round2(txn.total || 0);
     const paid = round2(txn.paid || 0);
+    const totalQty = Array.isArray(txn.items)
+      ? round2(txn.items.reduce((s, i) => s + (Number(i.qty) || 0), 0))
+      : 0;
     const discount = round2(txn.discount || 0);
     const subtotal = round2(txn.subtotal || (total + discount));
     const bal = round2(total - paid);
@@ -5554,7 +5557,7 @@
 
       <div class="pos-sticky-bar">
         <div class="pos-sticky-top">
-          <span style="font-size:11px;font-weight:600;color:#64748b;letter-spacing:0.04em;">BILL TOTAL</span>
+          <span style="font-size:11px;font-weight:600;color:#64748b;letter-spacing:0.04em;">BILL TOTAL • <strong id="pos-sticky-items" style="color:var(--brand-navy,#062C54);">0 PCS</strong></span>
           <span style="font-size:17px;font-weight:700;color:var(--brand-navy,#062C54);" id="pos-sticky-tot">₹ 0</span>
         </div>
         <div class="pos-sticky-btns">
@@ -5835,6 +5838,11 @@
       document.getElementById('pos-subtotal').textContent = fmtRs(sub);
       document.getElementById('pos-grand').textContent = fmtRs(tot);
       document.getElementById('pos-sticky-tot').textContent = fmtRs(tot);
+      const stItemsEl = document.getElementById('pos-sticky-items');
+      if (stItemsEl) {
+        const totPcsNow = round2(state.items.reduce((s, i) => s + (Number(i.qty) || 0), 0));
+        stItemsEl.textContent = `${totPcsNow} ${totPcsNow === 1 ? 'PC' : 'PCS'}`;
+      }
 
       const prevWrap = document.getElementById('pos-prev-tot-wrap');
       if (prevWrap) {
@@ -6753,6 +6761,14 @@
                   </tr>`).join('')
                 : `<tr><td colspan="3" style="text-align:center;color:#64748b;padding:12px 6px;">${isArchived ? 'Archived summary — item details were cleared during cleanup.' : 'No line items'}</td></tr>`}
             </tbody>
+            ${Array.isArray(txn.items) && txn.items.length ? `
+              <tfoot>
+                <tr style="border-top:1.5px solid var(--brand-border,#DCECEF);background:#F8FCFD;">
+                  <td style="font-weight:700;padding-top:8px;padding-bottom:8px;">Total Items</td>
+                  <td class="pos-num" style="font-weight:700;padding-top:8px;padding-bottom:8px;">${totalQty} ${totalQty === 1 ? 'pc' : 'pcs'}</td>
+                  <td class="pos-num" style="font-weight:700;padding-top:8px;padding-bottom:8px;">${fmtRs(round2(txn.subtotal || total))}</td>
+                </tr>
+              </tfoot>` : ''}
           </table>
 
           ${round2(txn.discount || 0) > 0 ? `<div class="pos-tot-line"><span>Subtotal</span><span>${fmtRs(txn.subtotal || total)}</span></div><div class="pos-tot-line"><span>Discount</span><span>- ${fmtRs(txn.discount)}</span></div>` : ''}

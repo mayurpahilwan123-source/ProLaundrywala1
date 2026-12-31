@@ -2053,9 +2053,6 @@
 
     const total = round2(txn.total || 0);
     const paid = round2(txn.paid || 0);
-    const totalQty = Array.isArray(txn.items)
-      ? round2(txn.items.reduce((s, i) => s + (Number(i.qty) || 0), 0))
-      : 0;
     const discount = round2(txn.discount || 0);
     const subtotal = round2(txn.subtotal || (total + discount));
     const bal = round2(total - paid);
@@ -6701,6 +6698,9 @@
 
     const total = round2(txn.total || 0);
     const paid = round2(txn.paid || 0);
+    const totalQty = Array.isArray(txn.items)
+      ? round2(txn.items.reduce((s, i) => s + (Number(i.qty) || 0), 0))
+      : 0;
     const bal = round2(total - paid);
     const status = txn.status || deriveStatus(total, paid);
     const liveParty = window.AppParties.find(p => p.id === txn.partyId);

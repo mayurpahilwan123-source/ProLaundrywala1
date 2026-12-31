@@ -1069,6 +1069,40 @@
       .txn-sync-pill.warn {
         background: #FEF3C7; border: 1px solid #FCD34D; color: #B45309; cursor: pointer;
       }
+      .pos-dup-warn {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        margin: -4px 0 11px; padding: 8px 10px; border-radius: 10px;
+        background: #FFF1F2; border: 1.5px solid #FDA4AF; color: #BE123C;
+        font-size: 11.5px; font-weight: 700; line-height: 1.35;
+      }
+      .pos-dup-fix-btn {
+        border: none; border-radius: 8px; padding: 5px 10px;
+        background: #BE123C; color: #fff; font-family: inherit;
+        font-size: 11px; font-weight: 700; cursor: pointer; white-space: nowrap; flex-shrink: 0;
+      }
+      .pos-dup-fix-btn:active { transform: scale(0.95); }
+      .pos-input.is-dup-tok {
+        border-color: #E11D48 !important; background: #FFF1F2 !important; color: #BE123C !important;
+      }
+      .txn-dup-pill {
+        display: inline-flex; align-items: center; gap: 3px;
+        margin-left: 5px; padding: 2px 7px; border-radius: 999px;
+        background: #FFE4E6; border: 1px solid #FB7185; color: #BE123C;
+        font-family: inherit; font-size: 9.5px; font-weight: 700; cursor: pointer;
+      }
+      .pos-home-dup-bar {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        padding: 9px 12px; margin-bottom: 9px; border-radius: 12px;
+        background: #FFF1F2; border: 1.5px solid #FDA4AF; color: #BE123C;
+        font-size: 12px; font-weight: 700;
+      }
+      .pos-pp-quick-new {
+        width: 100%; margin-top: 8px; padding: 11px 12px; border-radius: 11px;
+        border: 1.5px dashed var(--brand-orange, #FF5714); background: #FFF7ED;
+        color: var(--brand-navy, #062C54); font-family: inherit; font-size: 13px; font-weight: 700;
+        display: flex; align-items: center; justify-content: space-between; gap: 8px; cursor: pointer;
+      }
+      .pos-pp-quick-new:active { background: #FFEDD5; }
       .txn-card.st-sync-err {
         border-color: #FB7185 !important;
         box-shadow: 0 3px 14px rgba(225, 29, 72, 0.16) !important;
@@ -4832,6 +4866,21 @@
       return;
     }
 
+    // Detect any repeated tokens in the same outlet across loaded bills
+    const dupTokenCounts = new Map();
+    sorted.forEach(t => {
+      if (!t || t.type === 'PAYMENT') return;
+      const tk = caps(t.tokenNo || '').trim();
+      if (!tk) return;
+      const dk = normalizeOutletKey(t.outlet) + '|' + tk;
+      dupTokenCounts.set(dk, (dupTokenCounts.get(dk) || 0) + 1);
+    });
+    const dupBillsInView = filtered.filter(t => {
+      if (!t || t.type === 'PAYMENT') return false;
+      const tk = caps(t.tokenNo || '').trim();
+      return Boolean(tk && (dupTokenCounts.get(normalizeOutletKey(t.outlet) + '|' + tk) || 0) > 1);
+    });
+
     const visibleTxns = filtered.slice(0, homeDisplayLimit);
     const remainingCount = filtered.length - visibleTxns.length;
 
@@ -4913,8 +4962,13 @@
         }
       }
 
+      const tkClean = caps(t.tokenNo || '').trim();
+      const isDupTokCard = Boolean(tkClean && (dupTokenCounts.get(normalizeOutletKey(t.outlet) + '|' + tkClean) || 0) > 1);
+      const dupPillHtml = isDupTokCard
+        ? `<button type="button" class="txn-dup-pill" data-action="fix-dup-tok" data-id="${esc(t.id)}">⚠ DUP TOKEN</button>`
+        : '';
       const allowWa = can('sendMessages') && !t.archived;
-      const cardToneClass = (st === 'PAID' ? 'st-paid' : (st === 'PARTIAL' ? 'st-partial' : 'st-unpaid')) + syncCardCls;
+      const cardToneClass = (st === 'PAID' ? 'st-paid' : (st === 'PARTIAL' ? 'st-partial' : 'st-unpaid')) + syncCardCls + (isDupTokCard ? ' st-sync-err' : '');
       const tokDisplay = t.tokenNo ? `#${esc(caps(t.tokenNo))}` : '';
       const outBadge = (t.outlet && window.AppOutlets && window.AppOutlets.getAll().length > 1)
         ? `<span class="txn-outlet-pill">${esc(caps(t.outlet))}</span>`
@@ -4932,6 +4986,7 @@
           <div class="txn-ref-pill-row">
             ${statusControl}
             ${t.archived ? `<span class="txn-arch-tag">ARCHIVED</span>` : ''}
+            ${dupPillHtml}
             ${syncPillHtml}
           </div>
           <div class="txn-ref-foot">
@@ -4958,7 +5013,14 @@
       ? `<button type="button" class="pos-load-more-btn" id="pos-load-more-btn">Load ${Math.min(HOME_PAGE_SIZE, remainingCount)} More (${remainingCount} remaining)</button>`
       : '';
 
-    listEl.innerHTML = cardsHtml + (loadMoreHtml || olderBarHtml
+    const dupTopBanner = dupBillsInView.length
+      ? `<div class="pos-home-dup-bar">
+          <span>⚠ ${dupBillsInView.length} bills have repeated token numbers!</span>
+          <button type="button" class="pos-dup-fix-btn" data-action="fix-dup-tok" data-id="${esc(dupBillsInView[0].id)}">Fix #${esc(caps(dupBillsInView[0].tokenNo || ''))}</button>
+        </div>`
+      : '';
+
+    listEl.innerHTML = dupTopBanner + cardsHtml + (loadMoreHtml || olderBarHtml
       ? `<div class="pos-load-more-wrap">${loadMoreHtml}${olderBarHtml}</div>`
       : '');
 
@@ -4980,14 +5042,20 @@
     }
   }
 
-  function openQuickPartyModal(onSaved) {
+  function openQuickPartyModal(onSaved, prefillQuery = '') {
+    const rawPre = String(prefillQuery || '').trim();
+    const digitsOnly = rawPre.replace(/\D/g, '');
+    const isPhonePre = Boolean(rawPre && !/[a-zA-Z]/.test(rawPre) && digitsOnly.length >= 5);
+    const initName = isPhonePre ? '' : caps(rawPre);
+    const initPhone = isPhonePre ? digitsOnly.slice(-10) : '';
+
     const bg = document.createElement('div');
     bg.className = 'pos-modal-bg';
     bg.innerHTML = `
       <form class="pos-modal" id="qp-form">
         <h4>New Customer <button type="button" id="qp-x" style="border:none;background:none;font-size:18px;cursor:pointer;color:#64748b;">✕</button></h4>
-        <div class="field"><label>Customer Name *</label><input type="text" id="qp-name" data-caps="1" autocapitalize="characters" class="pos-input" placeholder="E.G. AMIT KULKARNI" required /></div>
-        <div class="field"><label>Phone Number</label><input type="tel" id="qp-phone" class="pos-input" maxlength="13" placeholder="10-digit mobile" /></div>
+        <div class="field"><label>Customer Name *</label><input type="text" id="qp-name" data-caps="1" autocapitalize="characters" class="pos-input" placeholder="E.G. AMIT KULKARNI" value="${esc(initName)}" required /></div>
+        <div class="field"><label>Phone Number</label><input type="tel" id="qp-phone" class="pos-input" maxlength="13" placeholder="10-digit mobile" value="${esc(initPhone)}" /></div>
         <div class="field"><label>Flat / Wing No.</label><input type="text" id="qp-flat" data-caps="1" autocapitalize="characters" class="pos-input" placeholder="E.G. A-402 / 3RD FLOOR" /></div>
         <div class="field"><label>Society / Area (for Google Maps)</label><input type="text" id="qp-area" data-caps="1" autocapitalize="characters" class="pos-input" placeholder="E.G. PRIDE WORLD CITY, CHARHOLI" /></div>
         <div class="mod-actions">
@@ -4998,6 +5066,14 @@
     `;
     document.body.appendChild(bg);
     window.bindAutoCaps(bg);
+    // Jump cursor straight to Phone Number when Customer Name is already auto-filled
+    setTimeout(() => {
+      const targetInp = initName ? bg.querySelector('#qp-phone') : bg.querySelector('#qp-name');
+      if (targetInp) {
+        targetInp.focus();
+        try { targetInp.setSelectionRange(targetInp.value.length, targetInp.value.length); } catch {}
+      }
+    }, 60);
     const close = () => bg.remove();
     bg.querySelector('#qp-x').onclick = close;
     bg.querySelector('#qp-cancel').onclick = close;
@@ -5066,7 +5142,17 @@
         (p.address || '').toLowerCase().includes(q));
       const el = bg.querySelector('#pp-list');
       if (!rows.length) {
-        el.innerHTML = '<div style="text-align:center;color:#64748b;padding:18px 4px;font-size:13px;">No matching customers</div>';
+        const rawTyped = (bg.querySelector('#pp-search').value || '').trim();
+        el.innerHTML = `
+          <div style="text-align:center;color:#64748b;padding:12px 4px 4px;font-size:13px;">No matching customers</div>
+          ${rawTyped ? `<button type="button" class="pos-pp-quick-new" id="pp-quick-add-typed"><span>+ Add "${esc(caps(rawTyped))}" as New Customer</span><span style="color:#EA4C0F;">›</span></button>` : ''}`;
+        const qBtn = el.querySelector('#pp-quick-add-typed');
+        if (qBtn) {
+          qBtn.onclick = () => {
+            close();
+            openQuickPartyModal(onPick, rawTyped);
+          };
+        }
         return;
       }
       el.innerHTML = rows.map(p => {
@@ -5091,10 +5177,15 @@
 
     bg.querySelector('#pp-search').addEventListener('input', draw);
     bg.querySelector('#pp-new').onclick = () => {
+      const typed = (bg.querySelector('#pp-search').value || '').trim();
       close();
-      openQuickPartyModal(onPick);
+      openQuickPartyModal(onPick, typed);
     };
     draw();
+    setTimeout(() => {
+      const sEl = bg.querySelector('#pp-search');
+      if (sEl) sEl.focus();
+    }, 50);
   }
 
   function openCustomItemModal(onAdd) {
@@ -5399,6 +5490,7 @@
             <div class="pos-outlet-chips" id="pos-outlet-chips"></div>
           </div>
         </div>
+        <div id="pos-token-dup-warn"></div>
 
         <div class="pos-sec">
           <div class="pos-sec-head">
@@ -5769,7 +5861,88 @@
       }
     }
 
+    let lastToastedDupKey = '';
+    function checkTokenDupLive(shouldToast = false) {
+      const warnBox = document.getElementById('pos-token-dup-warn');
+      const tokInp = document.getElementById('pos-token');
+      const tok = caps(state.tokenNo || '').trim();
+      const dup = tok ? findDuplicateTokenTxn(tok, state.outlet, isEdit ? txn.id : null) : null;
+      if (tokInp) tokInp.classList.toggle('is-dup-tok', Boolean(dup));
+      if (!warnBox) return dup;
+      if (!dup) {
+        warnBox.innerHTML = '';
+        lastToastedDupKey = '';
+        return null;
+      }
+      const nextFree = getSuggestedNextToken(state.outlet);
+      const dupName = caps(dup.partyName || 'CUSTOMER');
+      const dupDate = fmtDate(toYmd(dup.date || dup.createdAt));
+      warnBox.innerHTML = `
+        <div class="pos-dup-warn">
+          <div>⚠ Token <strong>#${esc(tok)}</strong> already exists for <strong>${esc(dupName)}</strong> (${esc(dupDate)})!</div>
+          ${nextFree ? `<button type="button" class="pos-dup-fix-btn" id="pos-use-next-tok">Use #${esc(String(nextFree))}</button>` : ''}
+        </div>`;
+      const fixBtn = warnBox.querySelector('#pos-use-next-tok');
+      if (fixBtn && nextFree) {
+        fixBtn.onclick = () => {
+          state.tokenNo = String(nextFree);
+          state.tokenManuallyEdited = false;
+          if (tokInp) tokInp.value = state.tokenNo;
+          checkTokenDupLive(false);
+          showToast(`Token updated to #${nextFree}`);
+        };
+      }
+      const dk = normalizeOutletKey(state.outlet) + '|' + tok;
+      if (shouldToast && dk !== lastToastedDupKey) {
+        lastToastedDupKey = dk;
+        showToast(`Token #${tok} already exists for ${dupName}! Please change it.`);
+      }
+      return dup;
+    }
+
+    function openDupTokenBlockModal(tok, outletKey, dupTxn, nextFree, onUseNext) {
+      const dupName = caps(dupTxn.partyName || 'CUSTOMER');
+      const dupDate = fmtDate(toYmd(dupTxn.date || dupTxn.createdAt));
+      const bg = document.createElement('div');
+      bg.className = 'pos-modal-bg';
+      bg.style.zIndex = '10090';
+      bg.innerHTML = `
+        <div class="pos-modal pos-issue-modal">
+          <div class="pos-issue-ico">!</div>
+          <h4 class="pos-unsaved-title" style="justify-content:center;">Duplicate Token #${esc(tok)}!</h4>
+          <div class="pos-issue-meta">
+            Token <strong>#${esc(tok)}</strong> is already used in <strong>${esc(normalizeOutletKey(outletKey))}</strong>:<br>
+            <strong>${esc(dupName)}</strong> • ${esc(dupDate)} • ${fmtRs(dupTxn.total || 0)}
+          </div>
+          <p class="pos-unsaved-msg" style="margin-bottom:14px;">Repeat tokens are blocked so bills never mix up. Choose an option below:</p>
+          <div class="pos-issue-stack">
+            ${nextFree ? `<button type="button" class="btn-primary" id="dt-use-next" style="width:100%;">Use Next Free Token (#${esc(String(nextFree))}) &amp; Save</button>` : ''}
+            <button type="button" class="btn-danger" id="dt-change-man" style="width:100%;border-color:#cbd5e1;color:#062C54;background:#F8FAFC;">Change Token Manually</button>
+          </div>
+        </div>
+      `;
+      document.body.appendChild(bg);
+      const close = () => bg.remove();
+      const useBtn = bg.querySelector('#dt-use-next');
+      if (useBtn && nextFree) {
+        useBtn.onclick = () => {
+          close();
+          if (onUseNext) onUseNext(String(nextFree));
+        };
+      }
+      bg.querySelector('#dt-change-man').onclick = () => {
+        close();
+        const tokInp = document.getElementById('pos-token');
+        if (tokInp) {
+          try { tokInp.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch {}
+          tokInp.focus();
+          try { tokInp.select(); } catch {}
+        }
+      };
+    }
+
     function handleSave(mode) {
+      if (window.AppOnlineGuard && !window.AppOnlineGuard.check()) return;
       if (!AppDB.requireOnline()) return;
       if (!state.partyId && !state.partyName) {
         showToast('Please select a customer');
@@ -5804,6 +5977,25 @@
         showToast(`Enter starting token for ${normalizeOutletKey(state.outlet)} (set once)`);
         const tokInp = document.getElementById('pos-token');
         if (tokInp) tokInp.focus();
+        return;
+      }
+
+      // Strict Duplicate Token Guard — block saving if token already exists in this outlet
+      const checkTok = caps(state.tokenNo || '').trim();
+      const checkOut = caps(state.outlet || '').trim();
+      const dupFound = checkTok ? findDuplicateTokenTxn(checkTok, checkOut, isEdit ? txn.id : null) : null;
+      if (dupFound) {
+        const nextFreeTok = getSuggestedNextToken(checkOut);
+        showToast(`Token #${checkTok} already exists! Please change token.`);
+        checkTokenDupLive(false);
+        openDupTokenBlockModal(checkTok, checkOut, dupFound, nextFreeTok, (newTok) => {
+          state.tokenNo = newTok;
+          state.tokenManuallyEdited = false;
+          const tokInp = document.getElementById('pos-token');
+          if (tokInp) tokInp.value = newTok;
+          checkTokenDupLive(false);
+          handleSave(mode);
+        });
         return;
       }
 
@@ -6079,6 +6271,7 @@
       state.tokenNo = caps(e.target.value.trim());
       const baseline = isEdit ? initialToken : (suggestedNum ? String(suggestedNum) : '');
       state.tokenManuallyEdited = (state.tokenNo !== baseline);
+      checkTokenDupLive(true);
     };
     document.getElementById('pos-note').oninput = (e) => { state.note = caps(e.target.value); };
     document.getElementById('pos-disc').oninput = (e) => { state.discount = Math.max(0, round2(e.target.value || 0)); renderTotals(); };
@@ -6346,11 +6539,13 @@
             }
           }
           renderOutletChips();
+          checkTokenDupLive(true);
         };
       });
     }
 
     renderOutletChips();
+    checkTokenDupLive(false);
     renderPartyBox();
     renderItemResults();
     renderCart();
@@ -8508,6 +8703,62 @@
   AppActions.register('share-bill-img', ({ id }) => { if (id) quickShareBillImage(id); });
   AppActions.register('send-ready-msg', ({ id }) => { if (id) sendReadyWhatsApp(id); });
   AppActions.register('sync-issue', ({ id }) => { if (id) openSyncIssueModal(id); });
+  AppActions.register('fix-dup-tok', ({ id }) => {
+    if (!id) return;
+    const t = window.AppTxns.find(x => x.id === id);
+    if (!t || t.type === 'PAYMENT') return;
+    const tk = caps(t.tokenNo || '').trim();
+    const outKey = normalizeOutletKey(t.outlet);
+    const other = findDuplicateTokenTxn(tk, outKey, t.id);
+    const nextFree = getSuggestedNextToken(outKey);
+    showToast(`Duplicate token #${tk} found! Change to #${nextFree || 'new'}.`);
+    const bg = document.createElement('div');
+    bg.className = 'pos-modal-bg';
+    bg.style.zIndex = '10090';
+    bg.innerHTML = `
+      <div class="pos-modal pos-issue-modal">
+        <div class="pos-issue-ico">!</div>
+        <h4 class="pos-unsaved-title" style="justify-content:center;">Repeated Token #${esc(tk)}</h4>
+        <div class="pos-issue-meta">
+          <strong>This Bill:</strong> ${esc(caps(t.partyName || 'CUSTOMER'))} (${fmtDate(toYmd(t.date || t.createdAt))}, ${fmtRs(t.total || 0)})<br>
+          ${other ? `<strong>Also Used By:</strong> ${esc(caps(other.partyName || 'CUSTOMER'))} (${fmtDate(toYmd(other.date || other.createdAt))}, ${fmtRs(other.total || 0)})` : ''}
+        </div>
+        <div class="pos-issue-stack">
+          ${nextFree ? `<button type="button" class="btn-primary" id="fdt-auto" style="width:100%;">Change This Bill to #${esc(String(nextFree))}</button>` : ''}
+          <button type="button" class="btn-primary" id="fdt-edit" style="width:100%;background:var(--brand-navy,#062C54);">Edit Bill Manually</button>
+          <button type="button" class="btn-danger" id="fdt-close" style="width:100%;border-color:#cbd5e1;color:#475569;">Cancel</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(bg);
+    const close = () => bg.remove();
+    bg.querySelector('#fdt-close').onclick = close;
+    bg.addEventListener('click', (e) => { if (e.target === bg) close(); });
+    bg.querySelector('#fdt-edit').onclick = () => { close(); openPosForm(t); };
+    const autoBtn = bg.querySelector('#fdt-auto');
+    if (autoBtn && nextFree) {
+      autoBtn.onclick = async () => {
+        if (!AppDB.requireOnline()) return;
+        autoBtn.disabled = true;
+        autoBtn.textContent = 'Updating...';
+        const newTok = String(nextFree);
+        try {
+          await AppDB.collections.txns.doc(t.id).update({ tokenNo: newTok, updatedAt: AppDB.serverTimestamp() });
+          const upd = { ...t, tokenNo: newTok, updatedAt: makeLocalTs(Date.now()) };
+          if (AppDB.txnsSync) AppDB.txnsSync.upsertLocal(upd);
+          bumpLocalCounter(outKey, nextFree);
+          syncCounterInBackground(outKey, nextFree, true, true);
+          close();
+          showToast(`Token updated to #${newTok} ✓`);
+          refreshPosUI();
+        } catch {
+          autoBtn.disabled = false;
+          autoBtn.textContent = `Change This Bill to #${nextFree}`;
+          showToast('Failed to update token');
+        }
+      };
+    }
+  });
   AppActions.register('filter-txns', () => {
     filtersOpen = !filtersOpen;
     syncFilterDrawerUI();

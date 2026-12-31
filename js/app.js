@@ -286,6 +286,12 @@ document.addEventListener('click', (e) => {
   }
 
   function handleGlobalBack(source) {
+    // 0. If offline lock overlay is active, block navigation until internet is back
+    const offLock = document.getElementById('net-offline-lock');
+    if (offLock && offLock.classList.contains('is-open')) {
+      if (typeof showToast === 'function') showToast('Please switch ON internet to continue');
+      return true;
+    }
     // 1. Dismiss keyboard if an input is focused (native hardware back)
     if (source === 'native' && dismissKeyboardIfFocused()) return true;
 
@@ -390,5 +396,144 @@ document.addEventListener('click', (e) => {
         try { history.pushState({ plwBackGuard: true }, ''); } catch {}
       }
     });
+  }
+})();
+
+
+// =========================================================
+// STRICT INTERNET-REQUIRED BLOCKER
+// Locks the app whenever internet is OFF (on startup or mid-session)
+// to prevent offline billing & duplicate token numbers across devices.
+// =========================================================
+(function initStrictOnlineGuard() {
+  if (window.__strictOnlineGuardLoaded) return;
+  window.__strictOnlineGuardLoaded = true;
+
+  if (!document.getElementById('net-offline-lock-css')) {
+    const st = document.createElement('style');
+    st.id = 'net-offline-lock-css';
+    st.textContent = `
+      .net-offline-lock {
+        position: fixed; inset: 0; z-index: 999999;
+        background: rgba(6, 44, 84, 0.88);
+        backdrop-filter: blur(6px);
+        display: none; align-items: center; justify-content: center;
+        padding: 20px; box-sizing: border-box;
+      }
+      .net-offline-lock.is-open { display: flex; }
+      .net-offline-card {
+        width: 100%; max-width: 340px; background: #ffffff;
+        border-radius: 20px; padding: 24px 20px 20px;
+        text-align: center; border-top: 5px solid #E11D48;
+        box-shadow: 0 24px 56px rgba(6, 44, 84, 0.42);
+        font-family: 'Poppins', system-ui, -apple-system, sans-serif;
+      }
+      .net-offline-ico {
+        width: 58px; height: 58px; margin: 0 auto 12px; border-radius: 50%;
+        background: #FFF1F2; border: 2px solid #FDA4AF; color: #BE123C;
+        display: flex; align-items: center; justify-content: center;
+      }
+      .net-offline-card h3 {
+        margin: 0 0 8px; font-size: 17.5px; font-weight: 700; color: #BE123C;
+      }
+      .net-offline-card p {
+        margin: 0 0 16px; font-size: 13px; color: #475569; line-height: 1.5;
+      }
+      .net-offline-retry {
+        width: 100%; height: 44px; border: none; border-radius: 12px;
+        background: linear-gradient(135deg, #FF5714 0%, #E04306 100%);
+        color: #ffffff; font-family: inherit; font-size: 14px; font-weight: 700;
+        cursor: pointer; box-shadow: 0 6px 16px rgba(255, 87, 20, 0.30);
+      }
+      .net-offline-retry:active { transform: scale(0.97); }
+      .net-offline-note {
+        margin-top: 10px; font-size: 11px; color: #64748B; font-weight: 600;
+      }
+    `;
+    document.head.appendChild(st);
+  }
+
+  let wasOffline = false;
+
+  function ensureOverlay() {
+    let el = document.getElementById('net-offline-lock');
+    if (el) return el;
+    el = document.createElement('div');
+    el.id = 'net-offline-lock';
+    el.className = 'net-offline-lock';
+    el.setAttribute('role', 'alertdialog');
+    el.setAttribute('aria-modal', 'true');
+    el.innerHTML = `
+      <div class="net-offline-card">
+        <div class="net-offline-ico">
+          <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="1" y1="1" x2="23" y2="23"/>
+            <path d="M16.72 11.06A10.94 10.94 0 0 1 19 12.55"/>
+            <path d="M5 12.55a10.94 10.94 0 0 1 5.17-2.39"/>
+            <path d="M10.71 5.05A16 16 0 0 1 22.58 9"/>
+            <path d="M1.42 9a15.91 15.91 0 0 1 4.7-2.88"/>
+            <path d="M8.53 16.11a6 6 0 0 1 6.95 0"/>
+            <line x1="12" y1="20" x2="12.01" y2="20"/>
+          </svg>
+        </div>
+        <h3>No Internet Connection</h3>
+        <p>App is not working without internet. Please <strong>switch ON Mobile Data or Wi-Fi</strong> to continue billing and avoid duplicate tokens.</p>
+        <button type="button" class="net-offline-retry" id="net-offline-retry-btn">Check Connection</button>
+        <div class="net-offline-note" id="net-offline-status">Waiting for internet...</div>
+      </div>
+    `;
+    document.body.appendChild(el);
+    const btn = el.querySelector('#net-offline-retry-btn');
+    if (btn) {
+      btn.onclick = () => {
+        const ok = syncOfflineLock(true);
+        const stEl = el.querySelector('#net-offline-status');
+        if (!ok) {
+          if (stEl) stEl.textContent = 'Still offline — please turn ON internet first.';
+          if (typeof showToast === 'function') showToast('Internet is still OFF');
+        }
+      };
+    }
+    return el;
+  }
+
+  function syncOfflineLock(fromUser = false) {
+    const online = navigator.onLine !== false;
+    const el = ensureOverlay();
+    if (!online) {
+      if (!wasOffline) {
+        wasOffline = true;
+        if (typeof showToast === 'function') showToast('Internet OFF — please turn on internet');
+      }
+      el.classList.add('is-open');
+      return false;
+    }
+    if (wasOffline || el.classList.contains('is-open')) {
+      wasOffline = false;
+      el.classList.remove('is-open');
+      const stEl = el.querySelector('#net-offline-status');
+      if (stEl) stEl.textContent = 'Waiting for internet...';
+      if (typeof showToast === 'function') showToast('Internet connected ✓');
+    }
+    return true;
+  }
+
+  window.AppOnlineGuard = {
+    isOnline: () => navigator.onLine !== false,
+    check: () => syncOfflineLock(false)
+  };
+
+  window.addEventListener('offline', () => syncOfflineLock(false));
+  window.addEventListener('online', () => syncOfflineLock(false));
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) syncOfflineLock(false);
+  });
+  setInterval(() => syncOfflineLock(false), 3000);
+
+  // Check immediately on app load (even on Login screen)
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', () => syncOfflineLock(false));
+  } else {
+    syncOfflineLock(false);
   }
 })();

@@ -800,7 +800,10 @@
       </div>
     `;
 
-    document.getElementById('p-add-btn').onclick = () => openPartyForm(null);
+    document.getElementById('p-add-btn').onclick = () => {
+      const sEl = document.getElementById('party-search');
+      openPartyForm(null, sEl ? sEl.value.trim() : '');
+    };
     const clubBtn = document.getElementById('p-club-btn');
     if (clubBtn) clubBtn.onclick = () => openClubPartiesModal();
     const syncPwaBtn = document.getElementById('p-sync-pwa-btn');
@@ -871,11 +874,15 @@
     });
 
     if (!filtered.length) {
+      const rawQ = (document.getElementById('party-search').value || '').trim();
       listEl.innerHTML = `
         <div class="empty-state">
           <p>${enriched.length ? 'No matching parties' : 'No customers added yet'}</p>
           <small>${enriched.length ? 'Try a different search or filter' : 'Tap "+ Add Party" to add your first customer'}</small>
+          ${rawQ ? `<button type="button" id="p-empty-add-typed" class="p-add-btn" style="margin-top:12px;">+ Add "${esc(caps(rawQ))}" as New Party</button>` : ''}
         </div>`;
+      const eaBtn = document.getElementById('p-empty-add-typed');
+      if (eaBtn) eaBtn.onclick = () => openPartyForm(null, rawQ);
       return;
     }
 
@@ -2224,9 +2231,14 @@
     return { flatNo: '', area: raw };
   }
 
-  function openPartyForm(party = null) {
+  function openPartyForm(party = null, prefillQuery = '') {
     const isEdit = Boolean(party);
     const addrParts = splitPartyAddress(party);
+    const rawPre = !isEdit ? String(prefillQuery || '').trim() : '';
+    const digitsOnly = rawPre.replace(/\D/g, '');
+    const isPhonePre = Boolean(rawPre && !/[a-zA-Z]/.test(rawPre) && digitsOnly.length >= 5);
+    const preName = isEdit ? caps(party?.name || '') : (isPhonePre ? '' : caps(rawPre));
+    const prePhone = isEdit ? (party?.phone || '') : (isPhonePre ? digitsOnly.slice(-10) : '');
     const allowDelete = window.AppRoles
       ? AppRoles.can('deleteParty')
       : (window.AppUser && window.AppUser.role === 'Owner');
@@ -2239,11 +2251,11 @@
       <form class="mod-body" id="party-form">
         <div class="field">
           <label for="pt-name">Customer Name *</label>
-          <input type="text" id="pt-name" class="p-mod-input" data-caps="1" autocapitalize="characters" placeholder="E.G. RAJESH PATIL" value="${esc(caps(party?.name || ''))}" required />
+          <input type="text" id="pt-name" class="p-mod-input" data-caps="1" autocapitalize="characters" placeholder="E.G. RAJESH PATIL" value="${esc(preName)}" required />
         </div>
         <div class="field">
           <label for="pt-phone">Phone Number</label>
-          <input type="tel" id="pt-phone" class="p-mod-input" placeholder="10-digit mobile number" maxlength="13" value="${esc(party?.phone || '')}" />
+          <input type="tel" id="pt-phone" class="p-mod-input" placeholder="10-digit mobile number" maxlength="13" value="${esc(prePhone)}" />
         </div>
         <div class="field">
           <label for="pt-flat">Flat / Wing No.</label>
@@ -2272,6 +2284,15 @@
 
     const formEl = document.getElementById('party-form');
     window.bindAutoCaps(formEl);
+    if (!isEdit) {
+      setTimeout(() => {
+        const focusEl = preName ? document.getElementById('pt-phone') : document.getElementById('pt-name');
+        if (focusEl) {
+          focusEl.focus();
+          try { focusEl.setSelectionRange(focusEl.value.length, focusEl.value.length); } catch {}
+        }
+      }, 60);
+    }
 
     document.getElementById('pf-back-btn').onclick = () => {
       if (isEdit && activePartyId === party.id) openPartyDetail(party.id);

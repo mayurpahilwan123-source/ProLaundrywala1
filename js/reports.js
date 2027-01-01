@@ -1909,6 +1909,24 @@
   }
 
   // --- Party Picker Modal for Customer Reports ---
+  function getReportPartyBalMap() {
+    if (typeof window.buildAllPartyBalancesMap === 'function') {
+      return window.buildAllPartyBalancesMap();
+    }
+    const balMap = new Map();
+    (window.AppParties || []).forEach(p => {
+      if (p && p.id) balMap.set(p.id, Number(p.openingBalance || 0));
+    });
+    (window.AppTxns || []).forEach(t => {
+      if (!t || !t.partyId) return;
+      const cur = balMap.get(t.partyId) || 0;
+      if (t.type === 'PAYMENT') balMap.set(t.partyId, cur - getUnlinkedPayAmt(t));
+      else balMap.set(t.partyId, cur + Number(t.total || 0) - Number(t.paid || 0));
+    });
+    balMap.forEach((v, k) => balMap.set(k, round2(v)));
+    return balMap;
+  }
+
   function openReportPartyPicker() {
     const bg = document.createElement('div');
     bg.className = 'rep-modal-bg';
@@ -1927,6 +1945,11 @@
     bg.querySelector('#rpp-x').onclick = close;
     bg.addEventListener('click', (e) => { if (e.target === bg) close(); });
 
+    const RPP_PAGE = 30;
+    let rppLimit = RPP_PAGE;
+    let rppTimer = null;
+    const balMap = getReportPartyBalMap();
+
     const draw = () => {
       const q = (bg.querySelector('#rpp-q').value || '').trim().toLowerCase();
       const rows = (window.AppParties || []).filter(p => !q ||
@@ -1938,8 +1961,10 @@
         el.innerHTML = '<div style="text-align:center;color:#64748b;font-size:12.5px;padding:18px 6px;">No matching customers</div>';
         return;
       }
-      el.innerHTML = rows.map(p => {
-        const bal = typeof window.getPartyBalance === 'function' ? round2(window.getPartyBalance(p.id)) : 0;
+      const shown = rows.slice(0, rppLimit);
+      const rem = rows.length - shown.length;
+      el.innerHTML = shown.map(p => {
+        const bal = balMap.get(p.id) || 0;
         return `
           <div style="padding:10px 8px;border-bottom:1px solid #eef4f6;cursor:pointer;" data-rpid="${esc(p.id)}">
             <div style="display:flex;justify-content:space-between;gap:8px;">
@@ -1948,7 +1973,7 @@
             </div>
             ${p.phone || p.address ? `<div style="font-size:11px;color:#64748b;margin-top:2px;">${esc([p.phone, p.address ? caps(p.address) : ''].filter(Boolean).join(' • '))}</div>` : ''}
           </div>`;
-      }).join('');
+      }).join('') + (rem > 0 ? `<button type="button" id="rpp-more" style="width:100%;height:38px;margin-top:8px;border-radius:10px;border:1.5px solid #DCECEF;background:#fff;color:#062C54;font-family:inherit;font-size:12px;font-weight:700;cursor:pointer;">Load ${Math.min(RPP_PAGE, rem)} More (${rem} remaining)</button>` : '');
       el.querySelectorAll('[data-rpid]').forEach(r => {
         r.onclick = () => {
           state.partyId = r.dataset.rpid;
@@ -1969,9 +1994,16 @@
           }
         };
       });
+      const moreBtn = el.querySelector('#rpp-more');
+      if (moreBtn) {
+        moreBtn.onclick = () => { rppLimit += RPP_PAGE; draw(); };
+      }
     };
 
-    bg.querySelector('#rpp-q').addEventListener('input', draw);
+    bg.querySelector('#rpp-q').addEventListener('input', () => {
+      clearTimeout(rppTimer);
+      rppTimer = setTimeout(() => { rppLimit = RPP_PAGE; draw(); }, 140);
+    });
     draw();
   }
 
@@ -2143,20 +2175,21 @@
             <div class="rep-kpi"><small>Unpaid</small><strong style="color:#BE123C;">${fmtRs(shop.totalUnpaid)}</strong></div>
           </div>`;
 
+        const REP_PREV_CAP = 50;
         if (state.shopType === 'ITEMS') {
           listHtml = shop.topItems.length
-            ? shop.topItems.map((it, i) => `
+            ? shop.topItems.slice(0, REP_PREV_CAP).map((it, i) => `
                 <div class="rep-row">
                   <div>
                     <div class="rep-row-main">${i + 1}. ${esc(it.name)}</div>
                     <div class="rep-row-sub">${esc(it.category || 'SERVICE')} • <strong>${it.qty} pcs</strong> sold</div>
                   </div>
                   <div class="rep-row-amt">${fmtRs(it.rev)}</div>
-                </div>`).join('')
+                </div>`).join('') + (shop.topItems.length > REP_PREV_CAP ? `<div style="text-align:center;padding:8px;font-size:11px;font-weight:700;color:#64748b;background:#F8FCFD;">Showing top ${REP_PREV_CAP} of ${shop.topItems.length} (all included in PDF)</div>` : '')
             : '<div style="text-align:center;color:#64748b;font-size:12px;padding:18px;">No items sold in this period</div>';
         } else if (state.shopType === 'PARTY_WISE') {
           listHtml = shop.partyRows.length
-            ? shop.partyRows.map(pr => `
+            ? shop.partyRows.slice(0, REP_PREV_CAP).map(pr => `
                 <div class="rep-row">
                   <div>
                     <div class="rep-row-main">${esc(pr.name)}</div>
@@ -2166,7 +2199,7 @@
                     ${fmtRs(pr.billed)}
                     ${pr.unpaid > 0.01 ? `<div style="font-size:10.5px;color:#BE123C;">Unpaid ${fmtRs(pr.unpaid)}</div>` : '<div style="font-size:10.5px;color:#15803D;">Settled</div>'}
                   </div>
-                </div>`).join('')
+                </div>`).join('') + (shop.partyRows.length > REP_PREV_CAP ? `<div style="text-align:center;padding:8px;font-size:11px;font-weight:700;color:#64748b;background:#F8FCFD;">Showing top ${REP_PREV_CAP} of ${shop.partyRows.length} (all included in PDF)</div>` : '')
             : '<div style="text-align:center;color:#64748b;font-size:12px;padding:18px;">No party sales in this period</div>';
         } else {
           const sc = shop.statusCounts || { ALL: 0, PAID: 0, UNPAID: 0, PARTIAL: 0 };
@@ -2186,7 +2219,7 @@
               </select>
             </div>`;
           listHtml = shop.periodTxns.length
-            ? shop.periodTxns.map(t => {
+            ? shop.periodTxns.slice(0, REP_PREV_CAP).map(t => {
                 const isPay = t.type === 'PAYMENT';
                 const st = isPay ? 'PAYMENT' : (t._st || t.status || deriveStatus(t.total, t.paid));
                 const stCol = st === 'PAID' ? '#15803D' : (st === 'PARTIAL' ? '#0369A1' : (st === 'PAYMENT' ? '#006978' : '#BE123C'));
@@ -2198,7 +2231,7 @@
                     </div>
                     <div class="rep-row-amt" style="color:${isPay ? '#047857' : '#062C54'};">${isPay ? '+ ' + fmtRs(t.amount) : fmtRs(t.total)}</div>
                   </div>`;
-              }).join('')
+              }).join('') + (shop.periodTxns.length > REP_PREV_CAP ? `<div style="text-align:center;padding:8px;font-size:11px;font-weight:700;color:#64748b;background:#F8FCFD;">Showing latest ${REP_PREV_CAP} of ${shop.periodTxns.length} (all included in PDF)</div>` : '')
             : '<div style="text-align:center;color:#64748b;font-size:12px;padding:18px;">No matching transactions in this period</div>';
         }
       }

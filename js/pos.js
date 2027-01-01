@@ -167,6 +167,8 @@
   let showTodayStrip = localStorage.getItem(SHOW_TODAY_KEY) === '1';
   const SHOW_DC_BAR_KEY = 'avm_show_dc_bar';
   let showDcBar = localStorage.getItem(SHOW_DC_BAR_KEY) === '1';
+  const SHOW_POS_QUICK_ITEMS_KEY = 'avm_show_pos_quick_items';
+  let showPosQuickItems = localStorage.getItem(SHOW_POS_QUICK_ITEMS_KEY) === '1';
   let txnFilter = 'ALL';
   let outletFilter = 'ALL';
   let filtersOpen = false;
@@ -949,10 +951,67 @@
         flex: 1; overflow-y: auto; padding: 10px 12px 28px;
         -webkit-overflow-scrolling: touch;
       }
+      #pos-quick-items-wrap.is-hidden { display: none !important; }
       .pos-fs-row {
         background: #ffffff; border: 1px solid var(--brand-border, #DCECEF);
         border-radius: 13px; padding: 11px 12px; margin-bottom: 8px;
-        display: flex; align-items: center; justify-content: space-between; gap: 10px;
+        display: flex; flex-direction: column; gap: 8px;
+      }
+      .pos-fs-row-top {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%;
+      }
+      .pos-fs-right-acts {
+        display: flex; align-items: center; gap: 6px; flex-shrink: 0;
+      }
+      .pos-fs-diff-btn {
+        height: 30px; padding: 0 8px; border-radius: 8px;
+        border: 1px solid var(--brand-teal, #0097A7);
+        background: var(--brand-teal-light, #E0F7FA);
+        color: var(--brand-navy, #062C54);
+        font-family: inherit; font-size: 10.5px; font-weight: 700;
+        cursor: pointer; white-space: nowrap; flex-shrink: 0;
+      }
+      .pos-fs-diff-btn:active { transform: scale(0.95); }
+      .pos-fs-diff-btn.active {
+        background: var(--brand-navy, #062C54); border-color: var(--brand-navy, #062C54); color: #fff;
+      }
+      .pos-fs-sublines {
+        display: flex; flex-direction: column; gap: 5px;
+        padding-top: 7px; border-top: 1px dashed #CBD5E1;
+      }
+      .pos-fs-subline {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        background: #FFFFFF; border: 1px solid #DCECEF; border-radius: 9px;
+        padding: 5px 8px; font-size: 12px;
+      }
+      .pos-fs-sub-rate {
+        font-weight: 700; color: #006064;
+      }
+      .pos-fs-diff-box {
+        background: #FFFFFF; border: 1.5px solid var(--brand-teal, #0097A7);
+        border-radius: 10px; padding: 9px 10px;
+        display: flex; flex-direction: column; gap: 8px;
+      }
+      .pos-fs-diff-grid {
+        display: grid; grid-template-columns: 1fr auto auto; gap: 7px; align-items: center;
+      }
+      .pos-fs-diff-inp {
+        width: 100%; height: 34px; padding: 0 9px; border-radius: 8px;
+        border: 1.5px solid #CBD5E1; background: #F8FCFD;
+        font-family: inherit; font-size: 13px; font-weight: 700;
+        color: var(--brand-navy, #062C54); box-sizing: border-box;
+      }
+      .pos-fs-diff-add {
+        height: 34px; padding: 0 13px; border: none; border-radius: 8px;
+        background: linear-gradient(135deg, var(--brand-orange, #FF5714) 0%, #E04306 100%);
+        color: #fff; font-family: inherit; font-size: 12px; font-weight: 700;
+        cursor: pointer; white-space: nowrap;
+      }
+      .pos-fs-diff-add:active { transform: scale(0.96); }
+      .pos-fs-diff-x {
+        width: 28px; height: 28px; border: none; border-radius: 7px;
+        background: #F1F5F9; color: #64748B; font-size: 13px; font-weight: 700;
+        cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
       }
       .pos-fs-row.in-cart { border-color: var(--brand-teal, #0097A7); background: #F0FAFB; }
       .pos-fs-info { min-width: 0; flex: 1; }
@@ -4742,11 +4801,18 @@
     return true;
   }
 
+  let homeSearchTimer = null;
   function bindSearch() {
     if (searchBound) return;
     const inp = findHomeSearchInput();
     if (!inp) return;
-    inp.addEventListener('input', () => { homeDisplayLimit = HOME_PAGE_SIZE; renderTransactions(); });
+    inp.addEventListener('input', () => {
+      clearTimeout(homeSearchTimer);
+      homeSearchTimer = setTimeout(() => {
+        homeDisplayLimit = HOME_PAGE_SIZE;
+        renderTransactions();
+      }, 150);
+    });
     searchBound = true;
   }
 
@@ -4920,6 +4986,8 @@
 
     const visibleTxns = filtered.slice(0, homeDisplayLimit);
     const remainingCount = filtered.length - visibleTxns.length;
+    const partyNameById = new Map();
+    (window.AppParties || []).forEach(p => { if (p && p.id) partyNameById.set(p.id, p.name || ''); });
 
     const cardsHtml = visibleTxns.map(t => {
       const isPay = t.type === 'PAYMENT';
@@ -4928,7 +4996,7 @@
         return `
           <article class="card txn-card" data-action="open-txn" data-id="${esc(t.id)}">
             <div class="txn-top">
-              <div class="txn-party">${esc(caps(((t.partyId && window.AppParties.find(p => p.id === t.partyId)) || {}).name || t.partyName || 'CUSTOMER'))}</div>
+              <div class="txn-party">${esc(caps((t.partyId && partyNameById.get(t.partyId)) || t.partyName || 'CUSTOMER'))}</div>
               <div class="txn-amt pay">+ ${fmtRs(t.amount || 0)}</div>
             </div>
             <div class="txn-mid">
@@ -5014,7 +5082,7 @@
       return `
         <article class="card txn-card txn-ref ${cardToneClass}" data-action="open-txn" data-id="${esc(t.id)}">
           <div class="txn-ref-head">
-            <div class="txn-ref-name">${esc(caps(((t.partyId && window.AppParties.find(p => p.id === t.partyId)) || {}).name || t.partyName || 'CUSTOMER'))}</div>
+            <div class="txn-ref-name">${esc(caps((t.partyId && partyNameById.get(t.partyId)) || t.partyName || 'CUSTOMER'))}</div>
             <div class="txn-ref-meta">
               ${(tokDisplay || outBadge) ? `<div class="txn-ref-tok">${tokDisplay}${outBadge}</div>` : ''}
               <div class="txn-ref-date">${fmtDate(ymd)}</div>
@@ -5153,6 +5221,24 @@
     };
   }
 
+  function getFastPartyBalMap() {
+    if (typeof window.buildAllPartyBalancesMap === 'function') {
+      return window.buildAllPartyBalancesMap();
+    }
+    const balMap = new Map();
+    (window.AppParties || []).forEach(p => {
+      if (p && p.id) balMap.set(p.id, Number(p.openingBalance || 0));
+    });
+    (window.AppTxns || []).forEach(t => {
+      if (!t || !t.partyId) return;
+      const cur = balMap.get(t.partyId) || 0;
+      if (t.type === 'PAYMENT') balMap.set(t.partyId, cur - getUnlinkedPayAmt(t));
+      else balMap.set(t.partyId, cur + Number(t.total || 0) - Number(t.paid || 0));
+    });
+    balMap.forEach((v, k) => balMap.set(k, round2(v)));
+    return balMap;
+  }
+
   function openPartyPickerModal(onPick) {
     const bg = document.createElement('div');
     bg.className = 'pos-modal-bg';
@@ -5170,6 +5256,11 @@
     const close = () => bg.remove();
     bg.querySelector('#pp-x').onclick = close;
     bg.addEventListener('click', (e) => { if (e.target === bg) close(); });
+
+    const PP_PAGE = 30;
+    let ppLimit = PP_PAGE;
+    let ppTimer = null;
+    const balMap = getFastPartyBalMap();
 
     const draw = () => {
       const q = (bg.querySelector('#pp-search').value || '').trim().toLowerCase();
@@ -5192,8 +5283,10 @@
         }
         return;
       }
-      el.innerHTML = rows.map(p => {
-        const bal = window.getPartyBalance ? window.getPartyBalance(p.id) : 0;
+      const shown = rows.slice(0, ppLimit);
+      const rem = rows.length - shown.length;
+      el.innerHTML = shown.map(p => {
+        const bal = balMap.get(p.id) || 0;
         const sub = [p.phone, p.address ? caps(p.address) : ''].filter(Boolean).join(' • ');
         return `
           <div class="pos-plist-row" data-pid="${esc(p.id)}">
@@ -5203,16 +5296,23 @@
             </div>
             ${sub ? `<div style="font-size:11px;color:#64748b;margin-top:2px;">${esc(sub)}</div>` : ''}
           </div>`;
-      }).join('');
+      }).join('') + (rem > 0 ? `<button type="button" class="pos-load-more-btn" id="pp-more-btn" style="margin-top:8px;">Load ${Math.min(PP_PAGE, rem)} More (${rem} remaining)</button>` : '');
       el.querySelectorAll('.pos-plist-row').forEach(r => {
         r.onclick = () => {
           const found = window.AppParties.find(p => p.id === r.dataset.pid);
           if (found) { close(); onPick(found); }
         };
       });
+      const moreBtn = el.querySelector('#pp-more-btn');
+      if (moreBtn) {
+        moreBtn.onclick = () => { ppLimit += PP_PAGE; draw(); };
+      }
     };
 
-    bg.querySelector('#pp-search').addEventListener('input', draw);
+    bg.querySelector('#pp-search').addEventListener('input', () => {
+      clearTimeout(ppTimer);
+      ppTimer = setTimeout(() => { ppLimit = PP_PAGE; draw(); }, 140);
+    });
     bg.querySelector('#pp-new').onclick = () => {
       const typed = (bg.querySelector('#pp-search').value || '').trim();
       close();
@@ -5546,10 +5646,12 @@
             <span>🔍 Search item name or code...</span>
             <span class="pos-search-pill-hint">Full Screen</span>
           </button>
-          <div class="pos-cat-bar" id="pos-cat-bar">
-            ${categories.map(c => `<button type="button" class="f-chip ${c === state.cat ? 'active' : ''}" data-cat="${esc(c)}">${c === defCat && c !== 'ALL' ? '★ ' : ''}${esc(c)}</button>`).join('')}
+          <div id="pos-quick-items-wrap" class="${showPosQuickItems ? '' : 'is-hidden'}">
+            <div class="pos-cat-bar" id="pos-cat-bar">
+              ${categories.map(c => `<button type="button" class="f-chip ${c === state.cat ? 'active' : ''}" data-cat="${esc(c)}">${c === defCat && c !== 'ALL' ? '★ ' : ''}${esc(c)}</button>`).join('')}
+            </div>
+            <div class="pos-item-grid" id="pos-item-results"></div>
           </div>
-          <div class="pos-item-grid" id="pos-item-results"></div>
         </div>
 
         <div class="pos-sec">
@@ -6320,6 +6422,11 @@
     function openItemSearchOverlay() {
       let fsQuery = '';
       let fsCat = 'ALL';
+      let diffRateItemId = null;
+      const FS_PAGE = 40;
+      let fsLimit = FS_PAGE;
+      let fsSearchTimer = null;
+      const preSortedItems = sortPosItems(window.AppItems || []);
 
       const ov = document.createElement('div');
       ov.className = 'pos-fs-search';
@@ -6365,14 +6472,16 @@
         const q = rawQ.toLowerCase();
         clrBtn.style.display = rawQ ? 'inline-flex' : 'none';
 
-        const filtered = sortPosItems(window.AppItems.filter(it => {
+        const allFiltered = preSortedItems.filter(it => {
           const catOk = fsCat === 'ALL' || caps(it.category) === fsCat;
           const qOk = !q ||
             (it.name || '').toLowerCase().includes(q) ||
             (it.code || '').toLowerCase().includes(q) ||
             (it.category || '').toLowerCase().includes(q);
           return catOk && qOk;
-        }));
+        });
+        const filtered = allFiltered.slice(0, fsLimit);
+        const fsRem = allFiltered.length - filtered.length;
 
         const exactMatch = q && window.AppItems.some(it =>
           (it.name || '').trim().toLowerCase() === q ||
@@ -6398,45 +6507,102 @@
 
         html += filtered.map(it => {
           const defRate = round2(Number(it.price || 0));
-          const matchingRows = state.items.filter(c => c.itemId === it.id);
-          const totalQty = round2(matchingRows.reduce((s, c) => s + (Number(c.qty) || 0), 0));
+          const indexedRows = [];
+          state.items.forEach((c, cIdx) => {
+            if (c.itemId === it.id) indexedRows.push({ c, cIdx });
+          });
+          const defRows = indexedRows.filter(x => x.c.rate !== '' && Math.abs(round2(x.c.rate) - defRate) < 0.01);
+          const customRows = indexedRows.filter(x => x.c.rate === '' || Math.abs(round2(x.c.rate) - defRate) >= 0.01);
+          const defQty = round2(defRows.reduce((s, x) => s + (Number(x.c.qty) || 0), 0));
+          const totalQty = round2(indexedRows.reduce((s, x) => s + (Number(x.c.qty) || 0), 0));
           const catLabel = caps(it.category || '');
           const cs = getPosCatStyle(catLabel);
+          const isDiffOpen = diffRateItemId === it.id;
 
           const rightCtrl = totalQty > 0
-            ? `<div class="pos-qty-ctrl" data-fs-iid="${esc(it.id)}">
-                 <button type="button" class="pos-qty-btn" data-fs-act="dec">−</button>
-                 <span style="min-width:30px;text-align:center;font-size:13px;font-weight:700;color:var(--brand-navy,#062C54);">${totalQty}</span>
-                 <button type="button" class="pos-qty-btn" data-fs-act="inc">+</button>
+            ? `<div class="pos-fs-right-acts">
+                 <button type="button" class="pos-fs-diff-btn ${isDiffOpen ? 'active' : ''}" data-fs-diff="${esc(it.id)}">+ Diff Rate</button>
+                 <div class="pos-qty-ctrl" data-fs-iid="${esc(it.id)}">
+                   <button type="button" class="pos-qty-btn" data-fs-act="dec">−</button>
+                   <span style="min-width:28px;text-align:center;font-size:13px;font-weight:700;color:var(--brand-navy,#062C54);">${customRows.length ? defQty : totalQty}</span>
+                   <button type="button" class="pos-qty-btn" data-fs-act="inc">+</button>
+                 </div>
                </div>`
             : `<button type="button" class="pos-fs-add-btn" data-fs-add="${esc(it.id)}">+ Add</button>`;
 
+          const sublinesHtml = customRows.length
+            ? `<div class="pos-fs-sublines">
+                ${customRows.map(({ c, cIdx }) => `
+                  <div class="pos-fs-subline">
+                    <span class="pos-fs-sub-rate">Diff Rate: ₹ ${c.rate === '' ? '—' : round2(c.rate)}</span>
+                    <div class="pos-qty-ctrl" data-fs-cidx="${cIdx}">
+                      <button type="button" class="pos-qty-btn" data-fs-cact="dec">−</button>
+                      <span style="min-width:26px;text-align:center;font-size:12.5px;font-weight:700;color:var(--brand-navy,#062C54);">${round2(c.qty)}</span>
+                      <button type="button" class="pos-qty-btn" data-fs-cact="inc">+</button>
+                    </div>
+                  </div>`).join('')}
+               </div>`
+            : '';
+
+          const diffBoxHtml = isDiffOpen
+            ? `<div class="pos-fs-diff-box" data-fs-diffbox="${esc(it.id)}">
+                 <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                   <span style="font-size:11px;font-weight:700;color:#006064;">Add ${esc(caps(it.name))} at Different Rate</span>
+                   <button type="button" class="pos-fs-diff-x" id="fs-diff-cancel" aria-label="Close">✕</button>
+                 </div>
+                 <div class="pos-fs-diff-grid">
+                   <input type="number" inputmode="decimal" min="0" step="any" id="fs-diff-rate" class="pos-fs-diff-inp" placeholder="Rate (₹)" />
+                   <div class="pos-qty-ctrl">
+                     <button type="button" class="pos-qty-btn" id="fs-diff-qdec">−</button>
+                     <input type="number" inputmode="decimal" min="0.1" step="any" id="fs-diff-qty" class="pos-qty-inp" value="1" />
+                     <button type="button" class="pos-qty-btn" id="fs-diff-qinc">+</button>
+                   </div>
+                   <button type="button" class="pos-fs-diff-add" id="fs-diff-add">Add</button>
+                 </div>
+               </div>`
+            : '';
+
           return `
             <div class="pos-fs-row ${totalQty > 0 ? 'in-cart' : ''}">
-              <div class="pos-fs-info">
-                <div class="pos-fs-name">
-                  ${it.pinned ? '<span style="color:#F59E0B;">★</span>' : ''}
-                  <span>${esc(caps(it.name))}</span>
+              <div class="pos-fs-row-top">
+                <div class="pos-fs-info">
+                  <div class="pos-fs-name">
+                    ${it.pinned ? '<span style="color:#F59E0B;">★</span>' : ''}
+                    <span>${esc(caps(it.name))}</span>
+                  </div>
+                  <div class="pos-fs-meta">
+                    <span>₹ ${defRate}</span>
+                    ${catLabel ? `<span class="pos-fs-cat-tag" style="background:${cs.bg};color:${cs.text};border-color:${cs.border};">${esc(catLabel)}</span>` : ''}
+                    ${it.code ? `<span style="font-size:11px;color:#64748b;">${esc(caps(it.code))}</span>` : ''}
+                  </div>
                 </div>
-                <div class="pos-fs-meta">
-                  <span>₹ ${defRate}</span>
-                  ${catLabel ? `<span class="pos-fs-cat-tag" style="background:${cs.bg};color:${cs.text};border-color:${cs.border};">${esc(catLabel)}</span>` : ''}
-                  ${it.code ? `<span style="font-size:11px;color:#64748b;">${esc(caps(it.code))}</span>` : ''}
-                </div>
+                ${rightCtrl}
               </div>
-              ${rightCtrl}
+              ${sublinesHtml}
+              ${diffBoxHtml}
             </div>`;
         }).join('');
 
+        if (fsRem > 0) {
+          html += `<button type="button" class="pos-load-more-btn" id="fs-load-more" style="margin-top:6px;">Load ${Math.min(FS_PAGE, fsRem)} More (${fsRem} remaining)</button>`;
+        }
         listEl.innerHTML = html;
+        const fsMoreBtn = listEl.querySelector('#fs-load-more');
+        if (fsMoreBtn) {
+          fsMoreBtn.onclick = () => { fsLimit += FS_PAGE; drawFsList(); };
+        }
 
         const qaBtn = listEl.querySelector('#fs-quick-add');
         if (qaBtn) {
           qaBtn.onclick = () => {
             openQuickNewItemModal(rawQ, fsCat !== 'ALL' ? fsCat : getPosDefaultCategory(), (newIt) => {
               state.items.push(newIt);
+              if (newIt.itemId && !preSortedItems.some(x => x.id === newIt.itemId)) {
+                preSortedItems.unshift({ id: newIt.itemId, name: newIt.name, price: newIt.rate, category: newIt.category, code: newIt.code });
+              }
               fsQuery = '';
               inp.value = '';
+              fsLimit = FS_PAGE;
               renderCart();
               renderTotals();
               drawFsList();
@@ -6454,6 +6620,107 @@
             );
             if (existing) existing.qty = round2(Number(existing.qty) + 1);
             else state.items.push({ itemId: it.id, name: it.name, category: it.category || '', code: it.code || '', rate: defRate, qty: 1 });
+            renderCart();
+            renderTotals();
+            drawFsList();
+          };
+        });
+
+        listEl.querySelectorAll('[data-fs-diff]').forEach(btn => {
+          btn.onclick = () => {
+            const iid = btn.dataset.fsDiff;
+            diffRateItemId = (diffRateItemId === iid) ? null : iid;
+            drawFsList();
+            if (diffRateItemId) {
+              setTimeout(() => {
+                const rInp = listEl.querySelector('#fs-diff-rate');
+                if (rInp) rInp.focus();
+              }, 30);
+            }
+          };
+        });
+
+        const diffBox = listEl.querySelector('[data-fs-diffbox]');
+        if (diffBox) {
+          const targetId = diffBox.dataset.fsDiffbox;
+          const it = window.AppItems.find(x => x.id === targetId);
+          const rInp = diffBox.querySelector('#fs-diff-rate');
+          const qInp = diffBox.querySelector('#fs-diff-qty');
+          const cancelBtn = diffBox.querySelector('#fs-diff-cancel');
+          const addBtn = diffBox.querySelector('#fs-diff-add');
+
+          cancelBtn.onclick = () => {
+            diffRateItemId = null;
+            drawFsList();
+          };
+          diffBox.querySelector('#fs-diff-qdec').onclick = () => {
+            const cur = Number(qInp.value) || 1;
+            qInp.value = String(Math.max(1, round2(cur - 1)));
+          };
+          diffBox.querySelector('#fs-diff-qinc').onclick = () => {
+            const cur = Number(qInp.value) || 0;
+            qInp.value = String(round2(cur + 1));
+          };
+
+          const commitDiffRate = () => {
+            if (!it) return;
+            const rawR = String(rInp.value || '').trim();
+            if (rawR === '' || Number.isNaN(Number(rawR)) || Number(rawR) < 0) {
+              showToast('Enter valid rate');
+              rInp.focus();
+              return;
+            }
+            const newRate = round2(Number(rawR));
+            const newQty = round2(Number(qInp.value) || 1);
+            if (!(newQty > 0)) {
+              showToast('Enter valid quantity');
+              qInp.focus();
+              return;
+            }
+            const existing = state.items.find(c =>
+              c.itemId === it.id && c.rate !== '' && Math.abs(round2(c.rate) - newRate) < 0.01
+            );
+            if (existing) {
+              existing.qty = round2(Number(existing.qty) + newQty);
+            } else {
+              state.items.push({
+                itemId: it.id,
+                name: it.name,
+                category: it.category || '',
+                code: it.code || '',
+                rate: newRate,
+                qty: newQty
+              });
+            }
+            diffRateItemId = null;
+            renderCart();
+            renderTotals();
+            drawFsList();
+            showToast(`Added ${newQty} × ₹${newRate}`);
+          };
+
+          addBtn.onclick = commitDiffRate;
+          rInp.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') { e.preventDefault(); commitDiffRate(); }
+          });
+          qInp.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') { e.preventDefault(); commitDiffRate(); }
+          });
+        }
+
+        listEl.querySelectorAll('[data-fs-cidx]').forEach(ctrl => {
+          const cIdx = Number(ctrl.dataset.fsCidx);
+          ctrl.querySelector('[data-fs-cact="inc"]').onclick = () => {
+            if (!state.items[cIdx]) return;
+            state.items[cIdx].qty = round2(Number(state.items[cIdx].qty) + 1);
+            renderCart();
+            renderTotals();
+            drawFsList();
+          };
+          ctrl.querySelector('[data-fs-cact="dec"]').onclick = () => {
+            if (!state.items[cIdx]) return;
+            if (state.items[cIdx].qty <= 1) state.items.splice(cIdx, 1);
+            else state.items[cIdx].qty = round2(state.items[cIdx].qty - 1);
             renderCart();
             renderTotals();
             drawFsList();
@@ -6480,7 +6747,14 @@
           ctrl.querySelector('[data-fs-act="dec"]').onclick = () => {
             let targetIdx = -1;
             for (let i = state.items.length - 1; i >= 0; i--) {
-              if (state.items[i].itemId === iid) { targetIdx = i; break; }
+              if (state.items[i].itemId === iid && state.items[i].rate !== '' && Math.abs(round2(state.items[i].rate) - defRate) < 0.01) {
+                targetIdx = i; break;
+              }
+            }
+            if (targetIdx < 0) {
+              for (let i = state.items.length - 1; i >= 0; i--) {
+                if (state.items[i].itemId === iid) { targetIdx = i; break; }
+              }
             }
             if (targetIdx >= 0) {
               if (state.items[targetIdx].qty <= 1) state.items.splice(targetIdx, 1);
@@ -6495,11 +6769,14 @@
 
       inp.addEventListener('input', () => {
         fsQuery = inp.value;
-        drawFsList();
+        clearTimeout(fsSearchTimer);
+        fsSearchTimer = setTimeout(() => { fsLimit = FS_PAGE; drawFsList(); }, 120);
       });
       clrBtn.onclick = () => {
+        clearTimeout(fsSearchTimer);
         fsQuery = '';
         inp.value = '';
+        fsLimit = FS_PAGE;
         inp.focus();
         drawFsList();
       };
@@ -6507,6 +6784,7 @@
         const chip = e.target.closest('.f-chip');
         if (!chip) return;
         fsCat = chip.dataset.fsc;
+        fsLimit = FS_PAGE;
         ov.querySelectorAll('#fs-cats .f-chip').forEach(b => b.classList.remove('active'));
         chip.classList.add('active');
         drawFsList();
@@ -8250,6 +8528,8 @@
     to: '',
     query: '',
     payMode: 'UPI',        // UPI | Cash | Bank
+    limit: 30,
+    searchTimer: null,
     undoTimer: null
   };
 
@@ -8640,19 +8920,22 @@
         <button type="button" class="vp-bulk-btn" id="vp-bulk-btn" ${unpaidList.length ? '' : 'disabled'}>Mark All Paid (${unpaidList.length})</button>
       </div>`;
 
+    const vpPartyMap = new Map();
+    (window.AppParties || []).forEach(p => { if (p && p.id) vpPartyMap.set(p.id, p.name || ''); });
+    const vpShown = unpaidList.slice(0, vpState.limit);
+    const vpRem = unpaidList.length - vpShown.length;
     const billsHtml = !unpaidList.length
       ? `<div class="empty-state" style="padding:28px 16px;">
           <p style="color:#0D2B4E;margin-bottom:4px;">All clear in this date range!</p>
           <small>No unpaid or partial bills found for the selected dates.</small>
         </div>`
-      : unpaidList.map(t => {
+      : vpShown.map(t => {
           const total = round2(t.total || 0);
           const paid = round2(t.paid || 0);
           const bal = round2(total - paid);
           const st = t.status || deriveStatus(total, paid);
           const ymd = toYmd(t.date || t.createdAt);
-          const liveP = t.partyId ? window.AppParties.find(p => p.id === t.partyId) : null;
-          const name = caps((liveP && liveP.name) || t.partyName || 'CUSTOMER');
+          const name = caps((t.partyId && vpPartyMap.get(t.partyId)) || t.partyName || 'CUSTOMER');
           const tok = t.tokenNo ? `#${esc(caps(t.tokenNo))}` : '';
           return `
             <article class="vp-bill-card" data-vp-open="${esc(t.id)}">
@@ -8672,7 +8955,7 @@
                 <button type="button" class="vp-paid-btn" data-vp-onepaid="${esc(t.id)}">✓ Paid</button>
               </div>
             </article>`;
-        }).join('');
+        }).join('') + (vpRem > 0 ? `<button type="button" class="pos-load-more-btn" id="vp-load-more" style="margin-top:4px;">Load ${Math.min(30, vpRem)} More (${vpRem} remaining)</button>` : '');
 
     listEl.innerHTML = segHtml + filterCardHtml + summaryBarHtml + billsHtml;
 
@@ -8682,27 +8965,35 @@
       vpState.section = b.dataset.vps;
       renderVerifyPayments();
     };
+    const vpMoreBtn = listEl.querySelector('#vp-load-more');
+    if (vpMoreBtn) {
+      vpMoreBtn.onclick = () => { vpState.limit += 30; renderVerifyPayments(); };
+    }
     listEl.querySelector('#vp-presets').onclick = (e) => {
       const b = e.target.closest('.vp-chip');
       if (!b) return;
+      vpState.limit = 30;
       applyVpPreset(b.dataset.vpp);
       renderVerifyPayments();
     };
     listEl.querySelector('#vp-from').onchange = (e) => {
       vpState.from = e.target.value;
       vpState.preset = 'CUSTOM';
+      vpState.limit = 30;
       renderVerifyPayments();
     };
     listEl.querySelector('#vp-to').onchange = (e) => {
       vpState.to = e.target.value;
       vpState.preset = 'CUSTOM';
+      vpState.limit = 30;
       renderVerifyPayments();
     };
     const sInp = listEl.querySelector('#vp-search');
     if (sInp) {
       sInp.oninput = () => {
         vpState.query = sInp.value;
-        renderVerifyPayments();
+        clearTimeout(vpState.searchTimer);
+        vpState.searchTimer = setTimeout(() => { vpState.limit = 30; renderVerifyPayments(); }, 150);
       };
       if (activeSearchFocused) {
         sInp.focus();
@@ -8846,6 +9137,20 @@
     toggle: () => {
       window.AppDcBarToggle.setVisible(!showDcBar);
       return showDcBar;
+    }
+  };
+
+  window.AppPosQuickItemsToggle = {
+    isVisible: () => showPosQuickItems,
+    setVisible: (val) => {
+      showPosQuickItems = Boolean(val);
+      try { localStorage.setItem(SHOW_POS_QUICK_ITEMS_KEY, showPosQuickItems ? '1' : '0'); } catch {}
+      const el = document.getElementById('pos-quick-items-wrap');
+      if (el) el.classList.toggle('is-hidden', !showPosQuickItems);
+    },
+    toggle: () => {
+      window.AppPosQuickItemsToggle.setVisible(!showPosQuickItems);
+      return showPosQuickItems;
     }
   };
 

@@ -12,6 +12,9 @@
   let stmtTo = todayLocal();
   let stmtAll = true;
   let partyDetailTab = 'BILLS'; // BILLS | STATEMENT
+  const PARTY_PAGE_SIZE = 30;
+  let partyDisplayLimit = PARTY_PAGE_SIZE;
+  let partySearchTimer = null;
 
   // Idempotent Android-safe Auto-CAPS helper (preserves cursor & avoids Gboard composition glitches)
   if (!window.bindAutoCaps) {
@@ -63,6 +66,13 @@
       .p-search-row { margin-bottom: 8px; }
       .p-search { width: 100%; height: 42px; padding: 0 13px; border-radius: 12px; border: 1px solid var(--brand-border, #DCECEF); background: #fff; font-family: inherit; font-size: 13.5px; color: var(--brand-navy, #062C54); box-sizing: border-box; }
       .p-filters { display: flex; gap: 6px; margin-bottom: 12px; overflow-x: auto; }
+      .p-load-more-btn {
+        width: 100%; height: 42px; margin-top: 6px; margin-bottom: 10px;
+        border-radius: 12px; border: 1.5px solid var(--brand-border, #DCECEF);
+        background: #fff; color: var(--brand-navy, #062C54);
+        font-family: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer;
+      }
+      .p-load-more-btn:active { background: #F0FAFB; }
       .party-card { cursor: pointer; padding: 11px 12px; margin-bottom: 9px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
       .party-card:active { transform: scale(0.99); }
       .p-info { min-width: 0; flex: 1; }
@@ -702,6 +712,10 @@
     return { billCountMap, balMap };
   }
 
+  window.buildAllPartyBalancesMap = function () {
+    return buildPartyStatsMaps().balMap;
+  };
+
   window.getPartyBalance = function (partyId) {
     const party = window.AppParties.find(p => p.id === partyId);
     let bal = party ? Number(party.openingBalance || 0) : 0;
@@ -846,11 +860,18 @@
         }
       };
     }
-    document.getElementById('party-search').addEventListener('input', renderParties);
+    document.getElementById('party-search').addEventListener('input', () => {
+      clearTimeout(partySearchTimer);
+      partySearchTimer = setTimeout(() => {
+        partyDisplayLimit = PARTY_PAGE_SIZE;
+        renderParties();
+      }, 150);
+    });
     document.getElementById('party-filters').addEventListener('click', (e) => {
       const chip = e.target.closest('.f-chip');
       if (!chip) return;
       partyFilter = chip.dataset.pf;
+      partyDisplayLimit = PARTY_PAGE_SIZE;
       document.querySelectorAll('#party-filters .f-chip').forEach(b => b.classList.remove('active'));
       chip.classList.add('active');
       renderParties();
@@ -901,7 +922,13 @@
     const cashSvg = `<svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 12h.01M18 12h.01"/></svg>`;
     const waSvg = `<svg viewBox="0 0 24 24"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>`;
 
-    listEl.innerHTML = filtered.map(p => {
+    const visibleParties = filtered.slice(0, partyDisplayLimit);
+    const remainingParties = filtered.length - visibleParties.length;
+    const loadMoreBtnHtml = remainingParties > 0
+      ? `<button type="button" class="p-load-more-btn" id="p-load-more-btn">Load ${Math.min(PARTY_PAGE_SIZE, remainingParties)} More (${remainingParties} remaining)</button>`
+      : '';
+
+    listEl.innerHTML = visibleParties.map(p => {
       const m = balMeta(p.bal);
       const subParts = [p.phone, p.address ? caps(p.address) : ''].filter(Boolean);
       return `
@@ -921,7 +948,15 @@
             </div>
           </div>
         </article>`;
-    }).join('');
+    }).join('') + loadMoreBtnHtml;
+
+    const lmBtn = document.getElementById('p-load-more-btn');
+    if (lmBtn) {
+      lmBtn.onclick = () => {
+        partyDisplayLimit += PARTY_PAGE_SIZE;
+        renderParties();
+      };
+    }
   }
 
   const CLUB_IGNORED_KEY = 'avm_club_ignored_v1';

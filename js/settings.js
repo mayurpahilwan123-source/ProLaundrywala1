@@ -1090,6 +1090,7 @@
 
     const showToday = window.AppTodaySummary ? window.AppTodaySummary.isVisible() : (localStorage.getItem('avm_show_today_strip') === '1');
     const showDc = window.AppDcBarToggle ? window.AppDcBarToggle.isVisible() : (localStorage.getItem('avm_show_dc_bar') === '1');
+    const showPosQuick = window.AppPosQuickItemsToggle ? window.AppPosQuickItemsToggle.isVisible() : (localStorage.getItem('avm_show_pos_quick_items') === '1');
 
     const periodOpts = [
       { id: 'TODAY', label: 'Today' },
@@ -1186,6 +1187,14 @@
           <div class="st-switch ${prefs.showBalanceOnPaid ? 'on' : ''}"></div>
         </div>
 
+        <div class="st-perm-row" id="st-ui-pos-quick">
+          <div class="st-perm-txt">
+            <strong>Show Frequently Used Items in POS</strong>
+            <small>OFF (Default) = only Search bar in POS • ON = show category &amp; most sold items below search</small>
+          </div>
+          <div class="st-switch ${showPosQuick ? 'on' : ''}"></div>
+        </div>
+
         <button type="button" class="st-btn full" id="st-ui-reset" style="margin-top:12px;">Reset UI to Defaults</button>
       </div>
     `;
@@ -1251,8 +1260,22 @@
       renderUiTab(host);
     };
 
+    host.querySelector('#st-ui-pos-quick').onclick = () => {
+      let nowVis = false;
+      if (window.AppPosQuickItemsToggle) {
+        nowVis = window.AppPosQuickItemsToggle.toggle();
+      } else {
+        nowVis = localStorage.getItem('avm_show_pos_quick_items') !== '1';
+        try { localStorage.setItem('avm_show_pos_quick_items', nowVis ? '1' : '0'); } catch {}
+      }
+      toast(nowVis ? 'POS frequently used items ON' : 'POS frequently used items hidden');
+      renderUiTab(host);
+    };
+
     host.querySelector('#st-ui-reset').onclick = () => {
       if (window.AppUiPrefs) window.AppUiPrefs.reset();
+      if (window.AppPosQuickItemsToggle) window.AppPosQuickItemsToggle.setVisible(false);
+      else try { localStorage.setItem('avm_show_pos_quick_items', '0'); } catch {}
       if (window.AppDashboard && typeof window.AppDashboard.setPeriod === 'function') {
         window.AppDashboard.setPeriod('WEEK');
       }

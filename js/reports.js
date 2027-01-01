@@ -12,7 +12,10 @@
   const state = {
     section: 'SHOP',         // SHOP | CUSTOMER
     shopType: 'SALES',       // SALES | ITEMS | PARTY_WISE | DC_PARTNER
-    custType: 'STATEMENT',   // STATEMENT | UNPAID_ONLY | ITEMS_BOUGHT
+    custType: 'STATEMENT',   // STATEMENT | ITEMS_BOUGHT
+    custStatuses: { PAID: true, UNPAID: true, PARTIAL: true },
+    excludedIds: new Set(),
+    dateManuallySet: false,
     outlet: 'ALL',           // ALL | AVM 1 | AVM 2 ...
     saleStatus: 'ALL',       // ALL | PAID | UNPAID | PARTIAL
     saleSort: 'DATE_DESC',   // DATE_DESC | UNPAID_FIRST | PAID_FIRST | AMT_DESC
@@ -46,9 +49,16 @@
   function todayLocal() { return dateToYmd(new Date()); }
   function toYmd(val) {
     if (!val) return todayLocal();
-    if (typeof val === 'string' && /^\d{4}-\d{2}-\d{2}/.test(val)) return val.slice(0, 10);
+    if (typeof val === 'string') {
+      const s = val.trim();
+      if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+      const m = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+      if (m) return `${m[3]}-${pad(Number(m[2]))}-${pad(Number(m[1]))}`;
+      return todayLocal();
+    }
     if (typeof val.toDate === 'function') return dateToYmd(val.toDate());
-    if (val instanceof Date) return dateToYmd(val);
+    if (val instanceof Date && !Number.isNaN(val.getTime())) return dateToYmd(val);
+    if (typeof val.seconds === 'number') return dateToYmd(new Date(val.seconds * 1000));
     return todayLocal();
   }
   function fmtDateShort(ymd) {
@@ -225,9 +235,15 @@
     if (state.section === 'CUSTOMER') {
       const p = window.AppParties.find(x => x.id === state.partyId);
       const pName = slugPart(p ? p.name : 'Customer');
-      const kind = state.custType === 'UNPAID_ONLY'
-        ? 'Unpaid_Bills'
-        : (state.custType === 'ITEMS_BOUGHT' ? 'Items_Summary' : 'Party_Statement');
+      let kind = 'Party_Statement';
+      if (state.custType === 'ITEMS_BOUGHT') {
+        kind = 'Items_Summary';
+      } else {
+        const activeSt = ['PAID', 'UNPAID', 'PARTIAL'].filter(k => state.custStatuses[k]);
+        if (activeSt.length > 0 && activeSt.length < 3) {
+          kind = `Statement_${activeSt.join('_')}`;
+        }
+      }
       return `${pName}_${kind}_${rangeSlug}`;
     }
     let shopKind = 'Shop_Sales_Report';
@@ -353,6 +369,36 @@
         padding: 9px 10px; border-bottom: 1px solid #EEF4F6;
       }
       .rep-row:last-child { border-bottom: none; }
+      .rep-row.is-chk-row { cursor: pointer; align-items: flex-start; gap: 9px; }
+      .rep-row.is-chk-row.is-unchecked { opacity: 0.45; background: #F8FAFC; }
+      .rep-entry-chk {
+        width: 17px; height: 17px; margin-top: 2px; accent-color: #0097A7;
+        flex-shrink: 0; pointer-events: none;
+      }
+      .rep-sel-bar {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        margin-bottom: 6px; padding: 6px 9px; border-radius: 9px;
+        background: #F1F7F9; border: 1px solid #DCECEF;
+        font-size: 11px; font-weight: 700; color: #062C54;
+      }
+      .rep-sel-acts { display: flex; gap: 8px; }
+      .rep-sel-link {
+        border: none; background: none; padding: 0; color: #0088A3;
+        font-family: inherit; font-size: 11px; font-weight: 700; cursor: pointer;
+      }
+      .rep-sel-link.muted { color: #BE123C; }
+      .rep-cust-st-row {
+        display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px;
+      }
+      .rep-cst-pill {
+        display: inline-flex; align-items: center; gap: 4px;
+        padding: 5px 11px; border-radius: 999px; font-family: inherit;
+        font-size: 11.5px; font-weight: 700; cursor: pointer;
+        border: 1.5px solid #CBD5E1; background: #F8FAFC; color: #64748B;
+      }
+      .rep-cst-pill.on.PAID { background: #DCFCE7; border-color: #16A34A; color: #15803D; }
+      .rep-cst-pill.on.UNPAID { background: #FFE4E6; border-color: #E11D48; color: #BE123C; }
+      .rep-cst-pill.on.PARTIAL { background: #E0F2FE; border-color: #0284C7; color: #0369A1; }
       .rep-row-main { font-size: 12.5px; font-weight: 700; color: var(--brand-navy, #062C54); }
       .rep-row-sub { font-size: 11px; color: #64748b; margin-top: 2px; line-height: 1.35; }
       .rep-row-amt { font-size: 13px; font-weight: 700; color: var(--brand-navy, #062C54); white-space: nowrap; text-align: right; }
@@ -699,14 +745,18 @@
     if (!party) return null;
 
     const { from, to } = getPeriodRange();
-    const allPartyTxns = (window.AppTxns || []).filter(t => t.partyId === partyId);
+    const partyNameUp = caps(party.name || '').trim();
+    const allPartyTxns = (window.AppTxns || []).filter(t =>
+      t && (t.partyId === partyId || (!t.partyId && partyNameUp && caps(t.partyName || '').trim() === partyNameUp))
+    );
     const billLinkedUsed = computeBillLinkedMap(allPartyTxns);
 
     let prevBal = round2(party.openingBalance || 0);
     let periodBilled = 0;
     let periodPaid = 0;
     let periodBillCount = 0;
-    const entries = [];
+    const statusCounts = { PAID: 0, UNPAID: 0, PARTIAL: 0, PAYMENT: 0 };
+    const candidateEntries = [];
     const itemMap = new Map();
 
     allPartyTxns.forEach(t => {
@@ -725,46 +775,66 @@
         const amt = round2(t.amount || 0);
         if (amt <= 0.01) return;
         periodPaid += amt;
+        statusCounts.PAYMENT++;
         if (state.custType === 'STATEMENT' && state.opts.includePayments) {
-          entries.push({ ...t, ymd });
+          candidateEntries.push({ ...t, ymd, _st: 'PAYMENT' });
         }
       } else {
         const tot = round2(t.total || 0);
         const paid = round2(t.paid || 0);
-        const bal = round2(tot - paid);
+        const st = t.status || deriveStatus(tot, paid);
         const directPaid = Math.max(0, round2(paid - Number(billLinkedUsed[t.id] || 0)));
 
         periodBilled += tot;
         periodPaid += directPaid;
         periodBillCount++;
+        if (statusCounts[st] != null) statusCounts[st]++;
 
-        if (Array.isArray(t.items)) {
-          t.items.forEach(it => {
-            const nm = caps(it.name || 'ITEM').trim();
-            if (!nm) return;
-            const qty = round2(it.qty || 0);
-            const amt = round2(it.amount != null ? it.amount : qty * Number(it.rate || 0));
-            const cur = itemMap.get(nm) || { name: nm, category: caps(it.category || ''), qty: 0, rev: 0 };
-            cur.qty = round2(cur.qty + qty);
-            cur.rev = round2(cur.rev + amt);
-            itemMap.set(nm, cur);
-          });
-        }
-
-        if (state.custType === 'UNPAID_ONLY') {
-          if (bal > 0.01) entries.push({ ...t, ymd });
-        } else if (state.custType === 'STATEMENT') {
-          entries.push({ ...t, ymd });
+        if (state.custStatuses[st]) {
+          if (Array.isArray(t.items)) {
+            t.items.forEach(it => {
+              const nm = caps(it.name || 'ITEM').trim();
+              if (!nm) return;
+              const qty = round2(it.qty || 0);
+              const amt = round2(it.amount != null ? it.amount : qty * Number(it.rate || 0));
+              const cur = itemMap.get(nm) || { name: nm, category: caps(it.category || ''), qty: 0, rev: 0 };
+              cur.qty = round2(cur.qty + qty);
+              cur.rev = round2(cur.rev + amt);
+              itemMap.set(nm, cur);
+            });
+          }
+          if (state.custType === 'STATEMENT') {
+            candidateEntries.push({ ...t, ymd, _st: st });
+          }
         }
       }
     });
 
-    entries.sort((a, b) => {
+    candidateEntries.sort((a, b) => {
       if (a.ymd !== b.ymd) return a.ymd.localeCompare(b.ymd);
       const ta = sortTokNum(a);
       const tb = sortTokNum(b);
       if (ta && tb && ta !== tb) return ta - tb;
       return tsMs(a) - tsMs(b);
+    });
+
+    const entries = candidateEntries.filter(t => !state.excludedIds.has(t.id));
+
+    let selBilled = 0;
+    let selPaid = 0;
+    let selDue = 0;
+    let selBillCount = 0;
+    entries.forEach(t => {
+      if (t.type === 'PAYMENT') {
+        selPaid += round2(t.amount || 0);
+      } else {
+        const tot = round2(t.total || 0);
+        const pd = round2(t.paid || 0);
+        selBilled += tot;
+        selPaid += pd;
+        selDue += Math.max(0, round2(tot - pd));
+        selBillCount++;
+      }
     });
 
     prevBal = round2(prevBal);
@@ -773,14 +843,26 @@
     const closingBal = round2(prevBal + periodBilled - periodPaid);
     const itemsBought = Array.from(itemMap.values()).sort((a, b) => b.qty - a.qty || b.rev - a.rev);
 
+    const activeStatusList = ['PAID', 'UNPAID', 'PARTIAL'].filter(k => state.custStatuses[k]);
+    const isFiltered = activeStatusList.length < 3 || entries.length < candidateEntries.length;
+
     return {
       party,
+      allPartyCount: allPartyTxns.length,
       prevBal,
       periodBilled,
       periodPaid,
       closingBal,
       periodBillCount,
+      statusCounts,
+      candidateEntries,
       entries,
+      selBilled: round2(selBilled),
+      selPaid: round2(selPaid),
+      selDue: round2(selDue),
+      selBillCount,
+      activeStatusList,
+      isFiltered,
       itemsBought
     };
   }
@@ -998,6 +1080,10 @@
         const subMetaParts = [`Period: ${periodLabel}`];
         if (state.section === 'SHOP' && state.outlet !== 'ALL') subMetaParts.push(`Shop: ${state.outlet}`);
         if (state.section === 'SHOP' && state.shopType === 'SALES' && state.saleStatus !== 'ALL') subMetaParts.push(`Status: ${state.saleStatus} ONLY`);
+        if (state.section === 'CUSTOMER' && state.custType === 'STATEMENT') {
+          const actSt = ['PAID', 'UNPAID', 'PARTIAL'].filter(k => state.custStatuses[k]);
+          if (actSt.length > 0 && actSt.length < 3) subMetaParts.push(`Showing: ${actSt.join(', ')}`);
+        }
         const subMetaStr = subMetaParts.join('   •   ');
 
         ctx.fillStyle = '#475569';
@@ -1081,9 +1167,11 @@
       const data = buildCustomerData(state.partyId);
       if (!data) throw new Error('Select a customer first');
 
-      const titleText = state.custType === 'UNPAID_ONLY'
-        ? 'Unpaid Bills Statement'
-        : (state.custType === 'ITEMS_BOUGHT' ? 'Customer Items Summary' : 'Party Statement');
+      const titleText = state.custType === 'ITEMS_BOUGHT'
+        ? 'Customer Items Summary'
+        : (data.activeStatusList.length === 1 && data.activeStatusList[0] === 'UNPAID'
+          ? 'Unpaid Bills Statement'
+          : 'Party Statement');
 
       createPage(true, titleText);
 
@@ -1166,9 +1254,32 @@
         ];
         drawTableHeader(cols);
 
+        // Opening / Previous Balance row at top of table when non-zero
+        if (Math.abs(data.prevBal) > 0.01) {
+          ensureSpace(50, titleText, () => drawTableHeader(cols));
+          ctx.fillStyle = '#FFFBEB';
+          ctx.fillRect(M_X, y, CONTENT_W, 46);
+          ctx.textAlign = 'left';
+          ctx.fillStyle = '#92400E';
+          ctx.font = `600 18.5px ${FONT}`;
+          ctx.fillText(fmtDateShort(getPeriodRange().from), M_X + 14, y + 12);
+          ctx.font = `700 19.5px ${FONT}`;
+          ctx.fillText(data.prevBal > 0.01 ? 'Opening / Previous Pending Balance' : 'Opening / Previous Advance', M_X + 165, y + 11, 540);
+          ctx.textAlign = 'right';
+          ctx.fillStyle = '#64748B';
+          ctx.fillText('—', A4_W - M_X - 335, y + 12);
+          ctx.fillText('—', A4_W - M_X - 185, y + 12);
+          ctx.fillStyle = data.prevBal > 0.01 ? '#B45309' : '#0E7490';
+          ctx.fillText((data.prevBal < 0 ? '- ' : '') + fmtRs(data.prevBal), A4_W - M_X - 16, y + 12);
+          y += 46;
+          ctx.strokeStyle = '#E5E7EB';
+          ctx.lineWidth = 1;
+          ctx.beginPath(); ctx.moveTo(M_X, y); ctx.lineTo(A4_W - M_X, y); ctx.stroke();
+        }
+
         if (!data.entries.length) {
           ctx.textAlign = 'center'; ctx.fillStyle = '#64748B'; ctx.font = `500 22px ${FONT}`;
-          ctx.fillText('No transactions in this period', A4_W / 2, y + 24);
+          ctx.fillText('No matching entries selected in this period', A4_W / 2, y + 24);
           y += 70;
         } else {
           data.entries.forEach((t, idx) => {
@@ -1253,6 +1364,30 @@
             ctx.lineWidth = 1;
             ctx.beginPath(); ctx.moveTo(M_X, y); ctx.lineTo(A4_W - M_X, y); ctx.stroke();
           });
+
+          // Printed / Selected Entries Totals footer row
+          ensureSpace(56, titleText, () => drawTableHeader(cols));
+          ctx.fillStyle = '#EFF6FF';
+          ctx.fillRect(M_X, y, CONTENT_W, 50);
+          ctx.strokeStyle = '#0097A7';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath(); ctx.moveTo(M_X, y); ctx.lineTo(A4_W - M_X, y); ctx.stroke();
+          ctx.textAlign = 'left';
+          ctx.fillStyle = '#062C54';
+          ctx.font = `700 20px ${FONT}`;
+          const totRowLbl = data.isFiltered
+            ? `Selected Entries Total (${data.entries.length})`
+            : `Period Entries Total (${data.entries.length})`;
+          ctx.fillText(totRowLbl, M_X + 14, y + 13, 660);
+          ctx.textAlign = 'right';
+          ctx.fillStyle = '#062C54';
+          ctx.fillText(fmtRs(data.selBilled), A4_W - M_X - 335, y + 13);
+          ctx.fillStyle = '#047857';
+          ctx.fillText(fmtRs(data.selPaid), A4_W - M_X - 185, y + 13);
+          ctx.fillStyle = data.selDue > 0.01 ? '#BE123C' : '#15803D';
+          ctx.fillText(data.selDue > 0.01 ? fmtRs(data.selDue) : '₹ 0', A4_W - M_X - 16, y + 13);
+          y += 50;
+          ctx.beginPath(); ctx.moveTo(M_X, y); ctx.lineTo(A4_W - M_X, y); ctx.stroke();
         }
       }
 
@@ -1570,16 +1705,32 @@
   async function deliverPdfBlob(pdfBlob, finalName, shareMode) {
     const cleanTitle = finalName.replace(/\.pdf$/i, '');
     const shareText = `${getBranding().shopName} — ${cleanTitle.replace(/_/g, ' ')}`;
+    const custParty = (state.section === 'CUSTOMER' && state.partyId)
+      ? (window.AppParties || []).find(p => p.id === state.partyId)
+      : null;
+    const custPhone = custParty ? (custParty.phone || '') : '';
     const nativeApi = window.AppNativeShare || null;
     if (nativeApi && typeof nativeApi.isNative === 'function' && nativeApi.isNative()) {
-      if (shareMode && typeof nativeApi.shareFile === 'function') {
-        const res = await nativeApi.shareFile({
-          blob: pdfBlob,
-          fileName: finalName,
-          title: cleanTitle,
-          text: shareText,
-          dialogTitle: 'Share PDF Report'
-        });
+      if (shareMode) {
+        let res = (typeof nativeApi.shareWhatsApp === 'function')
+          ? await nativeApi.shareWhatsApp({
+              blob: pdfBlob,
+              fileName: finalName,
+              mimeType: 'application/pdf',
+              text: shareText,
+              phone: custPhone
+            })
+          : { status: 'missing_plugin' };
+        if (res.status === 'shared' || res.status === 'cancelled') return;
+        if (res.status === 'missing_plugin' && typeof nativeApi.shareFile === 'function') {
+          res = await nativeApi.shareFile({
+            blob: pdfBlob,
+            fileName: finalName,
+            title: cleanTitle,
+            text: shareText,
+            dialogTitle: 'Share PDF Report'
+          });
+        }
         if (res.status === 'shared' || res.status === 'cancelled') return;
         if (res.status === 'missing_plugin') toast('Rebuild APK to enable PDF share');
         else if (res.status === 'error') toast(`Share failed: ${res.error}`);
@@ -1626,6 +1777,7 @@
     if (state.section === 'CUSTOMER') {
       if (state.partyId && txSync && !txSync.hasPartyHistory(state.partyId)) {
         await txSync.loadPartyHistory(state.partyId);
+        if (state.open) renderReportsBody();
       }
       return;
     }
@@ -1800,10 +1952,21 @@
       el.querySelectorAll('[data-rpid]').forEach(r => {
         r.onclick = () => {
           state.partyId = r.dataset.rpid;
+          state.excludedIds.clear();
           state.fileNameEdited = false;
           state.customFileName = buildDefaultFileName();
           close();
+          autoAdjustCustomerPeriodIfEmpty();
           renderReportsBody();
+          if (window.AppDB && AppDB.txnsSync && !AppDB.txnsSync.hasPartyHistory(state.partyId)) {
+            const pickedId = state.partyId;
+            AppDB.txnsSync.loadPartyHistory(pickedId).then(() => {
+              if (state.open && state.section === 'CUSTOMER' && state.partyId === pickedId) {
+                autoAdjustCustomerPeriodIfEmpty();
+                renderReportsBody();
+              }
+            });
+          }
         };
       });
     };
@@ -1813,6 +1976,15 @@
   }
 
   // --- Main Reports Screen ---
+  function autoAdjustCustomerPeriodIfEmpty() {
+    if (state.section !== 'CUSTOMER' || !state.partyId || state.dateManuallySet) return;
+    if (state.preset === 'ALL') return;
+    const d = buildCustomerData(state.partyId);
+    if (d && d.periodBillCount === 0 && d.allPartyCount > 0) {
+      applyPreset('ALL');
+    }
+  }
+
   function openReportsScreen(opts = {}) {
     if (!canViewReports()) {
       toast('Owner access only');
@@ -1820,13 +1992,22 @@
     }
     if (opts.section) state.section = opts.section;
     if (opts.shopType) state.shopType = opts.shopType;
-    if (opts.custType) state.custType = opts.custType;
+    if (opts.custType === 'UNPAID_ONLY') {
+      state.custType = 'STATEMENT';
+      state.custStatuses = { PAID: false, UNPAID: true, PARTIAL: true };
+    } else if (opts.custType) {
+      state.custType = opts.custType;
+    }
     if (opts.partyId) {
       state.section = 'CUSTOMER';
       state.partyId = opts.partyId;
+      state.excludedIds.clear();
+      state.dateManuallySet = false;
+      autoAdjustCustomerPeriodIfEmpty();
       if (window.AppDB && AppDB.txnsSync && !AppDB.txnsSync.hasPartyHistory(opts.partyId)) {
         AppDB.txnsSync.loadPartyHistory(opts.partyId).then(() => {
           if (state.open && state.section === 'CUSTOMER' && state.partyId === opts.partyId) {
+            autoAdjustCustomerPeriodIfEmpty();
             renderReportsBody();
           }
         });
@@ -2056,19 +2237,32 @@
           : '<div style="text-align:center;color:#64748b;font-size:12px;padding:16px;">No items billed in this period</div>';
       } else {
         const showItems = state.opts.includeItems && !state.opts.includeTotalsOnly;
-        previewList = cdata.entries.length
-          ? `<div class="rep-list">${cdata.entries.map(t => {
+        const cand = cdata.candidateEntries || [];
+        const selCount = cdata.entries.length;
+        const selBarHtml = cand.length ? `
+          <div class="rep-sel-bar">
+            <span>Selected: ${selCount} of ${cand.length} entries</span>
+            <div class="rep-sel-acts">
+              <button type="button" class="rep-sel-link" id="rep-sel-all">Select All</button>
+              <button type="button" class="rep-sel-link muted" id="rep-desel-all">Deselect All</button>
+            </div>
+          </div>` : '';
+        previewList = cand.length
+          ? `${selBarHtml}<div class="rep-list" id="rep-cust-entries">${cand.map(t => {
               const isPay = t.type === 'PAYMENT';
+              const isChecked = !state.excludedIds.has(t.id);
               const itemsTxt = (!isPay && t.archived)
                 ? 'Archived summary (item details cleared)'
                 : ((!isPay && showItems && Array.isArray(t.items))
                   ? t.items.map(i => `${caps(i.name)} (${round2(i.qty)}×₹${round2(i.rate)})`).join(', ')
                   : '');
-              const st = !isPay ? (t.status || deriveStatus(t.total, t.paid)) : 'PAYMENT';
+              const st = !isPay ? (t._st || t.status || deriveStatus(t.total, t.paid)) : 'PAYMENT';
+              const stCol = st === 'PAID' ? '#15803D' : (st === 'PARTIAL' ? '#0369A1' : '#BE123C');
               return `
-                <div class="rep-row">
-                  <div style="min-width:0;">
-                    <div class="rep-row-main">${fmtDateShort(t.ymd)} • ${isPay ? 'Payment Received' : (t.tokenNo ? '#' + esc(caps(t.tokenNo)) : 'Bill')} ${!isPay && state.opts.includeStatus ? `<span style="font-size:10px;color:${st === 'PAID' ? '#15803D' : '#BE123C'};">[${st}]</span>` : ''}</div>
+                <div class="rep-row is-chk-row ${isChecked ? '' : 'is-unchecked'}" data-ent-id="${esc(t.id)}">
+                  <input type="checkbox" class="rep-entry-chk" ${isChecked ? 'checked' : ''} />
+                  <div style="min-width:0;flex:1;">
+                    <div class="rep-row-main">${fmtDateShort(t.ymd)} • ${isPay ? 'Payment Received' : (t.tokenNo ? '#' + esc(caps(t.tokenNo)) : 'Bill')} ${!isPay && state.opts.includeStatus ? `<span style="font-size:10px;color:${stCol};">[${st}]</span>` : ''}</div>
                     ${itemsTxt ? `<div class="rep-row-sub">${esc(itemsTxt)}</div>` : ''}
                   </div>
                   <div class="rep-row-amt" style="color:${isPay ? '#047857' : '#062C54'};">
@@ -2077,19 +2271,26 @@
                   </div>
                 </div>`;
             }).join('')}</div>`
-          : '<div style="text-align:center;color:#64748b;font-size:12px;padding:16px;">No entries in this period</div>';
+          : `<div style="text-align:center;color:#64748b;font-size:12px;padding:16px;">${cdata.allPartyCount > 0 ? 'No matching entries in this date range / status filter — try "All Time" or enable Paid/Unpaid/Partial above.' : 'No entries found for this customer.'}</div>`;
       }
 
       const summaryHtml = cdata ? `
         <div class="rep-simple-box">
+          ${state.custType === 'STATEMENT' && cdata.isFiltered ? `
+            <div class="rep-simple-line" style="color:#006064;border-bottom:1px dashed #BAE6FD;padding-bottom:6px;margin-bottom:7px;">
+              <span>Selected Entries (${cdata.entries.length})</span>
+              <span>Billed ${fmtRs(cdata.selBilled)} • Due ${fmtRs(cdata.selDue)}</span>
+            </div>` : ''}
           <div class="rep-simple-line"><span>${cdata.prevBal < -0.01 ? 'Previous Advance' : 'Previous Pending'}</span><span>${cdata.prevBal < 0 ? '- ' : ''}${fmtRs(cdata.prevBal)}</span></div>
-          <div class="rep-simple-line"><span>+ New Bills (${cdata.periodBillCount})</span><span>${fmtRs(cdata.periodBilled)}</span></div>
-          <div class="rep-simple-line" style="color:#047857;"><span>− Total Paid</span><span>${fmtRs(cdata.periodPaid)}</span></div>
+          <div class="rep-simple-line"><span>+ New Bills in Period (${cdata.periodBillCount})</span><span>${fmtRs(cdata.periodBilled)}</span></div>
+          <div class="rep-simple-line" style="color:#047857;"><span>− Total Paid in Period</span><span>${fmtRs(cdata.periodPaid)}</span></div>
           <div class="rep-simple-line final">
             <span>${cdata.closingBal > 0.01 ? 'Final Amount To Pay' : (cdata.closingBal < -0.01 ? 'Advance Balance' : 'Final Balance')}</span>
             <span style="color:${cdata.closingBal > 0.01 ? '#BE123C' : '#15803D'};">${cdata.closingBal > 0.01 ? fmtRs(cdata.closingBal) : (cdata.closingBal < -0.01 ? fmtRs(cdata.closingBal) : '₹ 0 (PAID)')}</span>
           </div>
         </div>` : '';
+
+      const sc = cdata ? cdata.statusCounts : { PAID: 0, UNPAID: 0, PARTIAL: 0 };
 
       middleHtml = `
         <div class="rep-card">
@@ -2102,10 +2303,18 @@
             <span style="font-size:12px;color:var(--brand-teal,#0097A7);font-weight:700;">${party ? 'Change' : 'Select ›'}</span>
           </button>
 
-          <div class="rep-type-row" id="rep-cust-types">
-            <button type="button" class="rep-type-btn ${state.custType === 'STATEMENT' ? 'active' : ''}" data-ct="STATEMENT">Full Statement</button>
-            <button type="button" class="rep-type-btn ${state.custType === 'UNPAID_ONLY' ? 'active' : ''}" data-ct="UNPAID_ONLY">Unpaid Bills Only</button>
+          <div class="rep-type-row cols-2" id="rep-cust-types">
+            <button type="button" class="rep-type-btn ${state.custType === 'STATEMENT' ? 'active' : ''}" data-ct="STATEMENT">Party Statement</button>
             <button type="button" class="rep-type-btn ${state.custType === 'ITEMS_BOUGHT' ? 'active' : ''}" data-ct="ITEMS_BOUGHT">Items Summary</button>
+          </div>
+
+          <div style="margin-bottom:8px;">
+            <span class="rep-lbl">Bill Status (Select / Deselect Any)</span>
+            <div class="rep-cust-st-row" id="rep-cust-statuses">
+              <button type="button" class="rep-cst-pill PAID ${state.custStatuses.PAID ? 'on' : ''}" data-cst="PAID">${state.custStatuses.PAID ? '✓ ' : ''}Paid${cdata ? ` (${sc.PAID})` : ''}</button>
+              <button type="button" class="rep-cst-pill UNPAID ${state.custStatuses.UNPAID ? 'on' : ''}" data-cst="UNPAID">${state.custStatuses.UNPAID ? '✓ ' : ''}Unpaid${cdata ? ` (${sc.UNPAID})` : ''}</button>
+              <button type="button" class="rep-cst-pill PARTIAL ${state.custStatuses.PARTIAL ? 'on' : ''}" data-cst="PARTIAL">${state.custStatuses.PARTIAL ? '✓ ' : ''}Partial${cdata ? ` (${sc.PARTIAL})` : ''}</button>
+            </div>
           </div>
 
           ${state.custType !== 'ITEMS_BOUGHT' ? `
@@ -2116,7 +2325,7 @@
                 <button type="button" class="rep-opt-pill ${state.opts.includeItems && !state.opts.includeTotalsOnly ? 'on' : ''}" data-opt="includeItems">${state.opts.includeItems && !state.opts.includeTotalsOnly ? '✓ ' : ''}Item Details</button>
                 <button type="button" class="rep-opt-pill ${state.opts.includeTotalsOnly ? 'on' : ''}" data-opt="includeTotalsOnly">${state.opts.includeTotalsOnly ? '✓ ' : ''}Totals Only</button>
                 <button type="button" class="rep-opt-pill ${state.opts.includeStatus ? 'on' : ''}" data-opt="includeStatus">${state.opts.includeStatus ? '✓ ' : ''}Payment Status</button>
-                ${state.custType === 'STATEMENT' ? `<button type="button" class="rep-opt-pill ${state.opts.includePayments ? 'on' : ''}" data-opt="includePayments">${state.opts.includePayments ? '✓ ' : ''}Payment-In Entries</button>` : ''}
+                <button type="button" class="rep-opt-pill ${state.opts.includePayments ? 'on' : ''}" data-opt="includePayments">${state.opts.includePayments ? '✓ ' : ''}Payment-In Entries</button>
               </div>
             </div>` : ''}
 
@@ -2153,16 +2362,19 @@
     host.querySelector('#rep-presets').onclick = (e) => {
       const b = e.target.closest('.rep-chip');
       if (!b) return;
+      state.dateManuallySet = true;
       applyPreset(b.dataset.rp);
       renderReportsBody();
     };
     host.querySelector('#rep-from').onchange = (e) => {
+      state.dateManuallySet = true;
       state.from = e.target.value;
       state.preset = 'CUSTOM';
       if (!state.fileNameEdited) state.customFileName = buildDefaultFileName();
       renderReportsBody();
     };
     host.querySelector('#rep-to').onchange = (e) => {
+      state.dateManuallySet = true;
       state.to = e.target.value;
       state.preset = 'CUSTOM';
       if (!state.fileNameEdited) state.customFileName = buildDefaultFileName();
@@ -2225,6 +2437,47 @@
         state.custType = b.dataset.ct;
         state.fileNameEdited = false;
         state.customFileName = buildDefaultFileName();
+        renderReportsBody();
+      };
+    }
+
+    const cstWrap = host.querySelector('#rep-cust-statuses');
+    if (cstWrap) {
+      cstWrap.onclick = (e) => {
+        const b = e.target.closest('[data-cst]');
+        if (!b) return;
+        const k = b.dataset.cst;
+        state.custStatuses[k] = !state.custStatuses[k];
+        if (!state.fileNameEdited) state.customFileName = buildDefaultFileName();
+        renderReportsBody();
+      };
+    }
+
+    const selAllBtn = host.querySelector('#rep-sel-all');
+    if (selAllBtn) {
+      selAllBtn.onclick = () => {
+        state.excludedIds.clear();
+        renderReportsBody();
+      };
+    }
+    const deselAllBtn = host.querySelector('#rep-desel-all');
+    if (deselAllBtn) {
+      deselAllBtn.onclick = () => {
+        const d = state.partyId ? buildCustomerData(state.partyId) : null;
+        if (d && Array.isArray(d.candidateEntries)) {
+          d.candidateEntries.forEach(t => state.excludedIds.add(t.id));
+        }
+        renderReportsBody();
+      };
+    }
+    const entList = host.querySelector('#rep-cust-entries');
+    if (entList) {
+      entList.onclick = (e) => {
+        const row = e.target.closest('[data-ent-id]');
+        if (!row) return;
+        const id = row.dataset.entId;
+        if (state.excludedIds.has(id)) state.excludedIds.delete(id);
+        else state.excludedIds.add(id);
         renderReportsBody();
       };
     }

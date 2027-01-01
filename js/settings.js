@@ -1317,8 +1317,10 @@
       '',
       'Please pay via the attached QR or UPI at your convenience. Thank you!'
     ].join('\n');
-    const curShareMode = b.billShareMode || 'DIRECT_TEXT';
-    const curRemindMode = b.remindShareMode || 'COPY_IMAGE_DIRECT';
+    const rawShareMode = b.billShareMode || 'PHOTO_WHATSAPP';
+    const curShareMode = rawShareMode === 'PHOTO_CLIPBOARD' ? 'PHOTO_WHATSAPP' : rawShareMode;
+    const rawRemindMode = b.remindShareMode || 'DIRECT_IMAGE_WHATSAPP';
+    const curRemindMode = rawRemindMode === 'COPY_IMAGE_DIRECT' ? 'DIRECT_IMAGE_WHATSAPP' : rawRemindMode;
 
     host.innerHTML = `
       <form class="st-card" id="st-shop-form">
@@ -1405,25 +1407,25 @@
         <h4>Share Bill WhatsApp Settings</h4>
         <p class="st-muted">Choose what happens when you tap the <strong>Share</strong> icon on any bill card, and customize your pre-typed message.</p>
         <div class="st-mode-list" id="st-bill-modes">
+          <label class="st-mode-opt ${curShareMode === 'PHOTO_WHATSAPP' ? 'active' : ''}">
+            <input type="radio" name="st-share-mode" value="PHOTO_WHATSAPP" ${curShareMode === 'PHOTO_WHATSAPP' ? 'checked' : ''} />
+            <div>
+              <strong>Direct WhatsApp Photo + Message (Pre-Attached ★)</strong>
+              <small>Attaches Service Bill PNG (or PDF for 16+ items) + caption directly in customer's WhatsApp chat. No copy-paste needed!</small>
+            </div>
+          </label>
           <label class="st-mode-opt ${curShareMode === 'DIRECT_TEXT' ? 'active' : ''}">
             <input type="radio" name="st-share-mode" value="DIRECT_TEXT" ${curShareMode === 'DIRECT_TEXT' ? 'checked' : ''} />
             <div>
-              <strong>Direct WhatsApp Chat (2-Tap Fastest)</strong>
-              <small>Opens customer's exact WhatsApp chat directly with your custom message &amp; bill pre-typed. Just press Send!</small>
-            </div>
-          </label>
-          <label class="st-mode-opt ${curShareMode === 'PHOTO_CLIPBOARD' ? 'active' : ''}">
-            <input type="radio" name="st-share-mode" value="PHOTO_CLIPBOARD" ${curShareMode === 'PHOTO_CLIPBOARD' ? 'checked' : ''} />
-            <div>
-              <strong>Copy Bill Photo + Direct Chat (Gboard Paste)</strong>
-              <small>Copies Service Bill PNG to clipboard &amp; opens customer's chat directly with your message. Tap photo on keyboard &amp; Send.</small>
+              <strong>Direct WhatsApp Chat (Text Only)</strong>
+              <small>Opens customer's WhatsApp chat directly with only your custom bill text pre-typed.</small>
             </div>
           </label>
           <label class="st-mode-opt ${curShareMode === 'PHOTO_SHEET' ? 'active' : ''}">
             <input type="radio" name="st-share-mode" value="PHOTO_SHEET" ${curShareMode === 'PHOTO_SHEET' ? 'checked' : ''} />
             <div>
               <strong>Bill Photo (Android Share Sheet)</strong>
-              <small>Generates PNG &amp; opens Android Share menu to attach photo to WhatsApp (requires picking contact).</small>
+              <small>Opens Android Share menu so you can pick any app (WhatsApp, Gmail, Drive, etc.).</small>
             </div>
           </label>
         </div>
@@ -1485,18 +1487,18 @@
         <p class="st-muted">Used when you tap the <strong>WhatsApp</strong> remind icon next to a customer's pending amount in the Customers tab (or inside Party Detail).</p>
 
         <div class="st-mode-list" id="st-rem-modes">
-          <label class="st-mode-opt ${curRemindMode === 'COPY_IMAGE_DIRECT' ? 'active' : ''}">
-            <input type="radio" name="st-rem-mode" value="COPY_IMAGE_DIRECT" ${curRemindMode === 'COPY_IMAGE_DIRECT' ? 'checked' : ''} />
+          <label class="st-mode-opt ${curRemindMode === 'DIRECT_IMAGE_WHATSAPP' ? 'active' : ''}">
+            <input type="radio" name="st-rem-mode" value="DIRECT_IMAGE_WHATSAPP" ${curRemindMode === 'DIRECT_IMAGE_WHATSAPP' ? 'checked' : ''} />
             <div>
-              <strong>Copy Image + Direct Chat (Like Bill Share)</strong>
-              <small>Copies your reminder image (e.g. QR) to clipboard and opens the customer's exact WhatsApp chat with your message pre-typed. Tap image on keyboard &amp; Send.</small>
+              <strong>Direct WhatsApp Image + Message (Pre-Attached ★)</strong>
+              <small>Attaches your reminder QR/image + message directly in customer's WhatsApp chat. No copy-paste needed!</small>
             </div>
           </label>
           <label class="st-mode-opt ${curRemindMode === 'SHARE_SHEET' ? 'active' : ''}">
             <input type="radio" name="st-rem-mode" value="SHARE_SHEET" ${curRemindMode === 'SHARE_SHEET' ? 'checked' : ''} />
             <div>
               <strong>Image + Message (Android Share Sheet)</strong>
-              <small>Opens Android Share menu with image &amp; message attached (requires picking contact in WhatsApp).</small>
+              <small>Opens Android Share menu with image &amp; message attached.</small>
             </div>
           </label>
           <label class="st-mode-opt ${curRemindMode === 'DIRECT_TEXT' ? 'active' : ''}">
@@ -1778,7 +1780,7 @@
       if (!AppDB.requireOnline()) return;
       const tpl = (billTplEl ? billTplEl.value : '').trim();
       const selRad = host.querySelector('#st-bill-modes input[name="st-share-mode"]:checked');
-      const mode = selRad ? selRad.value : 'DIRECT_TEXT';
+      const mode = selRad ? selRad.value : 'PHOTO_WHATSAPP';
       if (!tpl) { toast('Message template cannot be empty'); return; }
       const btn = host.querySelector('#st-bill-save');
       btn.disabled = true;
@@ -1925,11 +1927,11 @@
       });
       if (remImgNoteEl) {
         const selRad = host.querySelector('#st-rem-modes input[name="st-rem-mode"]:checked');
-        const mode = selRad ? selRad.value : 'COPY_IMAGE_DIRECT';
+        const mode = selRad ? selRad.value : 'DIRECT_IMAGE_WHATSAPP';
         if (draftRemindImg && mode !== 'DIRECT_TEXT') {
-          remImgNoteEl.textContent = mode === 'COPY_IMAGE_DIRECT'
-            ? 'Image attached — will copy to clipboard when tapping Remind'
-            : 'Image attached — will open Share menu with image';
+          remImgNoteEl.textContent = mode === 'DIRECT_IMAGE_WHATSAPP'
+            ? 'Image ready — will pre-attach directly in WhatsApp when tapping Remind'
+            : 'Image ready — will open Share menu with image';
         } else if (!draftRemindImg && mode !== 'DIRECT_TEXT') {
           remImgNoteEl.textContent = 'No image uploaded yet — text only will be sent';
         } else {
@@ -1995,7 +1997,7 @@
       if (!AppDB.requireOnline()) return;
       const tpl = (remTplEl ? remTplEl.value : '').trim();
       const selRad = host.querySelector('#st-rem-modes input[name="st-rem-mode"]:checked');
-      const mode = selRad ? selRad.value : 'COPY_IMAGE_DIRECT';
+      const mode = selRad ? selRad.value : 'DIRECT_IMAGE_WHATSAPP';
       if (!tpl) { toast('Reminder message cannot be empty'); return; }
       const btn = host.querySelector('#st-rem-save');
       btn.disabled = true;

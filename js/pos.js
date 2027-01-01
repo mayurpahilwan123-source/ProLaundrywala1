@@ -71,7 +71,7 @@
     terms: (typeof cachedShop.terms === 'string' && cachedShop.terms.trim()) ? cachedShop.terms : DEFAULT_TERMS,
     readyMsgTemplate: (typeof cachedShop.readyMsgTemplate === 'string' && cachedShop.readyMsgTemplate.trim()) ? cachedShop.readyMsgTemplate : DEFAULT_READY_MSG,
     billMsgTemplate: (typeof cachedShop.billMsgTemplate === 'string' && cachedShop.billMsgTemplate.trim()) ? cachedShop.billMsgTemplate : DEFAULT_BILL_MSG,
-    billShareMode: cachedShop.billShareMode || 'DIRECT_TEXT',
+    billShareMode: cachedShop.billShareMode || 'PHOTO_WHATSAPP',
     remindMsgTemplate: (typeof cachedShop.remindMsgTemplate === 'string' && cachedShop.remindMsgTemplate.trim()) ? cachedShop.remindMsgTemplate : DEFAULT_REMIND_MSG,
     remindImage: typeof cachedShop.remindImage === 'string' ? cachedShop.remindImage : '',
     remindShareMode: cachedShop.remindShareMode || 'COPY_IMAGE_DIRECT'
@@ -3162,10 +3162,43 @@
     }
   }
 
+  async function nativeShareWhatsApp({ blob, dataUrl, fileName, mimeType, text, phone }) {
+    if (!isNativeApk()) return { status: 'not_native' };
+    const BillShare = getCapPlugin('BillShare');
+    if (!BillShare || (typeof BillShare.shareFile !== 'function' && typeof BillShare.shareImage !== 'function')) {
+      return { status: 'missing_plugin' };
+    }
+    try {
+      const safeName = sanitizeShareFileName(fileName, 'Service-Bill.png');
+      const b64 = await resolveBase64Raw(blob, dataUrl);
+      const inferredMime = mimeType
+        || (blob && blob.type)
+        || (safeName.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/png');
+      const payload = {
+        base64: b64,
+        filename: safeName,
+        mimeType: inferredMime,
+        text: text ? String(text) : '',
+        phone: phone ? String(phone) : ''
+      };
+      if (typeof BillShare.shareFile === 'function') {
+        await BillShare.shareFile(payload);
+      } else {
+        await BillShare.shareImage(payload);
+      }
+      return { status: 'shared' };
+    } catch (err) {
+      if (isShareCancelledError(err)) return { status: 'cancelled' };
+      return { status: 'error', error: (err && err.message) ? String(err.message) : 'Direct WhatsApp share failed' };
+    }
+  }
+
   window.AppNativeShare = {
     isNative: isNativeApk,
     hasPlugins: () => Boolean(getCapPlugin('Filesystem') && getCapPlugin('Share')),
+    hasBillSharePlugin: () => Boolean(getCapPlugin('BillShare')),
     hasCopyPlugin: () => Boolean(getCapPlugin('ImageClipboard')),
+    shareWhatsApp: nativeShareWhatsApp,
     copyImage: nativeCopyImage,
     shareFile: nativeShareFile,
     saveFile: nativeSaveFile
@@ -3195,16 +3228,16 @@
           <div id="pb-loading" style="padding:36px 12px;color:#475569;font-size:13px;font-weight:600;">${isPdf ? 'Generating multi-page PDF...' : 'Generating bill photo...'}</div>
           <img id="pb-img" class="pb-img" alt="Service Bill" style="display:none;" />
           <div id="pb-pager-wrap"></div>
-          <div class="pb-hint">${isPdf ? 'Tap Share PDF → select WhatsApp → pick customer chat.' : 'Tap Copy Photo &amp; Open WhatsApp → paste from keyboard &amp; Send (or use Share Sheet).'}</div>
+          <div class="pb-hint">${isPdf ? 'Tap Send PDF on WhatsApp — attaches PDF &amp; opens customer chat directly.' : 'Tap Send on WhatsApp — attaches Bill Photo &amp; caption directly (no copy-paste).'}</div>
         </div>
         <div class="pb-foot">
           ${isPdf
-            ? `<button type="button" class="pb-btn-share" id="pb-share-btn" disabled>Share PDF on WhatsApp</button>
+            ? `<button type="button" class="pb-btn-share" id="pb-share-btn" disabled>Send PDF on WhatsApp</button>
                <div class="pb-btn-row">
                  <button type="button" class="pb-btn-sec" id="pb-dl-btn" disabled>Download PDF</button>
-                 <button type="button" class="pb-btn-sec" id="pb-txt-btn">Send Text Instead</button>
+                 <button type="button" class="pb-btn-sec" id="pb-txt-btn">Text Only</button>
                </div>`
-            : `<button type="button" class="pb-btn-share" id="pb-copy-btn" disabled>Copy Photo &amp; Open WhatsApp</button>
+            : `<button type="button" class="pb-btn-share" id="pb-copy-btn" disabled>Send on WhatsApp (Photo Attached)</button>
                <div class="pb-btn-row" style="grid-template-columns:1fr 1fr 1fr;">
                  <button type="button" class="pb-btn-sec" id="pb-share-btn" disabled>Share Sheet</button>
                  <button type="button" class="pb-btn-sec" id="pb-dl-btn" disabled>Download</button>
@@ -3274,8 +3307,11 @@
           if (isNativeApk()) {
             shareBtn.disabled = true;
             const origLbl = shareBtn.textContent;
-            shareBtn.textContent = 'Opening Share...';
-            const res = await nativeShareFile({ blob: pdfBlob, fileName, title: pdfTitle, text: shareText, dialogTitle: 'Share Service Bill PDF' });
+            shareBtn.textContent = 'Opening WhatsApp...';
+            let res = await nativeShareWhatsApp({ blob: pdfBlob, fileName, mimeType: 'application/pdf', text: shareText, phone });
+            if (res.status === 'missing_plugin') {
+              res = await nativeShareFile({ blob: pdfBlob, fileName, title: pdfTitle, text: shareText, dialogTitle: 'Share Service Bill PDF' });
+            }
             shareBtn.disabled = false;
             shareBtn.textContent = origLbl;
             if (res.status === 'missing_plugin') showToast('Rebuild APK to enable PDF share');
@@ -3322,30 +3358,39 @@
             const shareText = buildBillWaText(txn, isNewDraft);
             copyBtn.disabled = true;
             const origTxt = copyBtn.textContent;
-            copyBtn.textContent = 'Copying...';
+            copyBtn.textContent = 'Opening WhatsApp...';
             try {
               if (isNativeApk()) {
-                const res = await nativeCopyImage({ blob, dataUrl, mimeType: 'image/png', label: pngTitle });
-                if (res.status === 'copied') {
-                  showToast('Bill photo copied! Paste from keyboard & Send');
-                  openWhatsAppDirect(phone, shareText);
+                const res = await nativeShareWhatsApp({ blob, dataUrl, fileName, mimeType: 'image/png', text: shareText, phone });
+                if (res.status === 'shared' || res.status === 'cancelled') return;
+                if (res.status === 'missing_plugin') {
+                  const fb = await nativeShareFile({ blob, dataUrl, fileName, title: pngTitle, text: shareText, dialogTitle: 'Share Service Bill Photo' });
+                  if (fb.status === 'shared' || fb.status === 'cancelled') return;
+                  showToast('Rebuild APK for direct WhatsApp attach');
+                } else {
+                  showToast(`Share failed: ${res.error || 'Unknown error'}`);
+                }
+              } else if (blob && typeof File === 'function' && navigator.share) {
+                const file = new File([blob], fileName, { type: 'image/png' });
+                const canFiles = typeof navigator.canShare === 'function' ? navigator.canShare({ files: [file] }) : true;
+                if (canFiles) {
+                  await navigator.share({ files: [file], title: pngTitle, text: shareText });
                   return;
                 }
-                if (res.status === 'missing_plugin') {
-                  showToast('Rebuild APK to enable Copy Photo — use Share Sheet');
-                } else {
-                  showToast(`Copy failed: ${res.error || 'Unknown error'}`);
-                }
+                openWhatsAppDirect(phone, shareText);
               } else if (blob && navigator.clipboard && typeof navigator.clipboard.write === 'function' && typeof ClipboardItem === 'function') {
                 await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-                showToast('Bill photo copied! Paste from keyboard & Send');
+                showToast('Bill photo copied! Paste & Send in WhatsApp');
                 openWhatsAppDirect(phone, shareText);
                 return;
               } else {
-                showToast('Image copy not supported — use Share Sheet');
+                downloadDataUrl(dataUrl, fileName);
+                showToast('Saved PNG — attach it in WhatsApp');
               }
             } catch (err) {
-              showToast(`Copy failed: ${(err && err.message) ? err.message : 'blocked'}`);
+              if (!isShareCancelledError(err)) {
+                showToast(`Share failed: ${(err && err.message) ? err.message : 'blocked'}`);
+              }
             } finally {
               copyBtn.disabled = false;
               copyBtn.textContent = origTxt;
@@ -4214,10 +4259,10 @@
     if (!txn || txn.type === 'PAYMENT') return;
     const liveParty = window.AppParties.find(p => p.id === txn.partyId);
     const phone = (liveParty && liveParty.phone) || txn.partyPhone || '';
-    const mode = (window.AppBranding && window.AppBranding.billShareMode) || 'DIRECT_TEXT';
+    const mode = (window.AppBranding && window.AppBranding.billShareMode) || 'PHOTO_WHATSAPP';
     const msgText = buildBillWaText(txn, false);
 
-    // Mode 1: Direct WhatsApp Chat (True 2-tap: tap here -> tap Send in WhatsApp)
+    // Explicit Text-Only mode
     if (mode === 'DIRECT_TEXT') {
       openWhatsAppDirect(phone, msgText);
       return;
@@ -4226,7 +4271,6 @@
     const tokSlug = caps(txn.tokenNo || 'BILL').replace(/[^A-Z0-9_-]/g, '');
     const outSlug = caps(txn.outlet || '').replace(/[^A-Z0-9_-]/g, '');
     const baseSlug = [outSlug, tokSlug || 'LAUNDRYWALA'].filter(Boolean).join('-');
-
     const shareTitle = `${window.AppBranding.shopName || DEFAULT_SHOP_NAME} - ${formatTokenWithOutlet(txn.tokenNo, txn.outlet) || 'Service Bill'}`;
 
     // Auto-switch to multi-page PDF when unique item rows > 15
@@ -4236,8 +4280,14 @@
       try {
         const { pdfBlob } = await generateServiceBillPDF(txn, false);
         if (isNativeApk()) {
-          const res = await nativeShareFile({ blob: pdfBlob, fileName: pdfName, title: shareTitle, text: msgText, dialogTitle: 'Share Service Bill PDF' });
+          let res = mode !== 'PHOTO_SHEET'
+            ? await nativeShareWhatsApp({ blob: pdfBlob, fileName: pdfName, mimeType: 'application/pdf', text: msgText, phone })
+            : { status: 'missing_plugin' };
           if (res.status === 'shared' || res.status === 'cancelled') return;
+          if (res.status === 'missing_plugin') {
+            res = await nativeShareFile({ blob: pdfBlob, fileName: pdfName, title: shareTitle, text: msgText, dialogTitle: 'Share Service Bill PDF' });
+            if (res.status === 'shared' || res.status === 'cancelled') return;
+          }
           if (res.status === 'missing_plugin') showToast('Rebuild APK to enable PDF share');
           else if (res.status === 'error') showToast(`Share failed: ${res.error}`);
         } else if (pdfBlob && typeof File === 'function' && navigator.share) {
@@ -4245,11 +4295,7 @@
           const canFiles = typeof navigator.canShare === 'function' ? navigator.canShare({ files: [file] }) : true;
           if (canFiles) {
             try {
-              await navigator.share({
-                files: [file],
-                title: shareTitle,
-                text: msgText
-              });
+              await navigator.share({ files: [file], title: shareTitle, text: msgText });
               return;
             } catch (err) {
               if (isShareCancelledError(err)) return;
@@ -4263,54 +4309,54 @@
 
     const fileName = `Service-Bill-${baseSlug}.png`;
 
-    // Mode 2: Copy Bill PNG to Clipboard + Open Customer's Exact WhatsApp Chat Directly
-    if (mode === 'PHOTO_CLIPBOARD') {
-      showToast('Copying bill photo...');
-      if (isNativeApk()) {
-        try {
-          const { blob, dataUrl } = await generateServiceBillPNG(txn, false);
-          const res = await nativeCopyImage({ blob, dataUrl, mimeType: 'image/png', label: shareTitle });
-          if (res.status === 'copied') {
-            showToast('Bill photo copied! Paste from keyboard & Send');
-            openWhatsAppDirect(phone, msgText);
-            return;
-          }
+    // Direct WhatsApp PNG Attach (PHOTO_WHATSAPP or legacy PHOTO_CLIPBOARD)
+    if (mode === 'PHOTO_WHATSAPP' || mode === 'PHOTO_CLIPBOARD') {
+      showToast('Preparing bill photo...');
+      try {
+        const { blob, dataUrl } = await generateServiceBillPNG(txn, false);
+        if (isNativeApk()) {
+          const res = await nativeShareWhatsApp({ blob, dataUrl, fileName, mimeType: 'image/png', text: msgText, phone });
+          if (res.status === 'shared' || res.status === 'cancelled') return;
           if (res.status === 'missing_plugin') {
-            showToast('Rebuild APK for copy — opening Share Sheet');
-          } else {
-            showToast(`Copy failed: ${res.error || 'error'} — opening Preview`);
-            openPhotoBillModal(txn, phone, false);
-            return;
+            const fb = await nativeShareFile({ blob, dataUrl, fileName, title: shareTitle, text: msgText, dialogTitle: 'Share Service Bill Photo' });
+            if (fb.status === 'shared' || fb.status === 'cancelled') return;
+            showToast('Rebuild APK for direct WhatsApp attach');
+          } else if (res.status === 'error') {
+            showToast(`Share failed: ${res.error}`);
           }
-        } catch (err) {
-          showToast(`Copy failed: ${(err && err.message) ? err.message : 'error'}`);
           openPhotoBillModal(txn, phone, false);
           return;
         }
-      } else {
-        let copied = false;
-        let copyErr = '';
-        try {
-          if (navigator.clipboard && typeof navigator.clipboard.write === 'function' && typeof ClipboardItem === 'function') {
-            const blobPromise = generateServiceBillPNG(txn, false).then(r => {
-              if (!r || !r.blob) throw new Error('Empty image');
-              return r.blob;
-            });
-            await navigator.clipboard.write([new ClipboardItem({ 'image/png': blobPromise })]);
-            copied = true;
-          } else {
-            copyErr = 'not supported';
+        // Web browser fallback: Web Share API (files) -> clipboard -> direct text
+        if (blob && typeof File === 'function' && navigator.share) {
+          const file = new File([blob], fileName, { type: 'image/png' });
+          const canFiles = typeof navigator.canShare === 'function' ? navigator.canShare({ files: [file] }) : true;
+          if (canFiles) {
+            try {
+              await navigator.share({ files: [file], title: shareTitle, text: msgText });
+              return;
+            } catch (err) {
+              if (isShareCancelledError(err)) return;
+            }
           }
-        } catch (err) {
-          copyErr = (err && err.message) ? String(err.message) : 'blocked';
         }
-        showToast(copied ? 'Bill photo copied! Paste from keyboard & Send' : `Copy failed (${copyErr}) — opening WhatsApp`);
+        let copied = false;
+        try {
+          if (blob && navigator.clipboard && typeof navigator.clipboard.write === 'function' && typeof ClipboardItem === 'function') {
+            await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+            copied = true;
+          }
+        } catch {}
+        showToast(copied ? 'Bill photo copied! Paste & Send in WhatsApp' : 'Opening WhatsApp...');
         openWhatsAppDirect(phone, msgText);
+        return;
+      } catch {
+        openPhotoBillModal(txn, phone, false);
         return;
       }
     }
 
-    // Mode 3 (and fallback if copy plugin missing on old APK): Native Android Share Sheet with PNG + caption
+    // Android Share Sheet mode (PHOTO_SHEET)
     showToast('Generating bill photo...');
     try {
       const { blob, dataUrl } = await generateServiceBillPNG(txn, false);
@@ -4324,14 +4370,7 @@
         const canFiles = typeof navigator.canShare === 'function' ? navigator.canShare({ files: [file] }) : true;
         if (canFiles) {
           try {
-            if (navigator.clipboard && navigator.clipboard.writeText) {
-              navigator.clipboard.writeText(msgText).catch(() => {});
-            }
-            await navigator.share({
-              files: [file],
-              title: shareTitle,
-              text: msgText
-            });
+            await navigator.share({ files: [file], title: shareTitle, text: msgText });
             return;
           } catch (err) {
             if (isShareCancelledError(err)) return;
@@ -4339,8 +4378,6 @@
         }
       }
     } catch {}
-
-    // Fallback to preview modal (1-tap Share / Download / Text)
     openPhotoBillModal(txn, phone, false);
   }
 

@@ -506,7 +506,7 @@
     const b = getBrandingConfig();
     const phone = party.phone || '';
     const msgText = buildRemindWaText(party);
-    const mode = b.remindShareMode || 'COPY_IMAGE_DIRECT';
+    const mode = b.remindShareMode || 'DIRECT_IMAGE_WHATSAPP';
     const imgSrc = safeImgUrl(b.remindImage || '');
     const nativeApi = window.AppNativeShare || null;
     const isNative = Boolean(nativeApi && typeof nativeApi.isNative === 'function' && nativeApi.isNative());
@@ -518,12 +518,6 @@
     }
 
     if (!imgSrc) {
-      try {
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          await navigator.clipboard.writeText(msgText);
-          showToast('Message copied — opening WhatsApp chat');
-        }
-      } catch {}
       openWhatsAppDirect(phone, msgText);
       return;
     }
@@ -544,21 +538,12 @@
           if (res.status === 'shared' || res.status === 'cancelled') return;
           if (res.status === 'missing_plugin') showToast('Rebuild APK to enable image share');
           else if (res.status === 'error') showToast(`Share failed: ${res.error}`);
-        } else {
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(msgText).catch(() => {});
-          }
-          if (blob && typeof File === 'function' && navigator.share) {
-            const file = new File([blob], 'Payment-Reminder-QR.png', { type: 'image/png' });
-            const canFiles = typeof navigator.canShare === 'function' ? navigator.canShare({ files: [file] }) : true;
-            if (canFiles) {
-              await navigator.share({
-                files: [file],
-                title: remTitle,
-                text: msgText
-              });
-              return;
-            }
+        } else if (blob && typeof File === 'function' && navigator.share) {
+          const file = new File([blob], 'Payment-Reminder-QR.png', { type: 'image/png' });
+          const canFiles = typeof navigator.canShare === 'function' ? navigator.canShare({ files: [file] }) : true;
+          if (canFiles) {
+            await navigator.share({ files: [file], title: remTitle, text: msgText });
+            return;
           }
         }
       } catch (err) {
@@ -568,38 +553,50 @@
       return;
     }
 
-    // COPY_IMAGE_DIRECT (default — matches Bill Share PHOTO_CLIPBOARD on both Android APK & Web)
-    showToast('Copying reminder QR...');
-    let copiedImg = false;
+    // DIRECT_IMAGE_WHATSAPP (or legacy COPY_IMAGE_DIRECT): Direct WhatsApp attach in APK!
+    showToast('Preparing reminder QR...');
     try {
       const blob = await dataUrlToPngBlob(imgSrc);
-      if (isNative && typeof nativeApi.copyImage === 'function') {
-        const res = await nativeApi.copyImage({
+      if (isNative && typeof nativeApi.shareWhatsApp === 'function') {
+        const res = await nativeApi.shareWhatsApp({
           blob,
           dataUrl: blob ? undefined : imgSrc,
+          fileName: 'Payment-Reminder-QR.png',
           mimeType: 'image/png',
-          label: remTitle
+          text: msgText,
+          phone
         });
-        if (res.status === 'copied') {
-          copiedImg = true;
-        } else if (res.status === 'missing_plugin') {
-          showToast('Rebuild APK for QR copy — opening WhatsApp');
-        } else if (res.status === 'error') {
-          showToast(`QR copy failed: ${res.error || 'error'}`);
+        if (res.status === 'shared' || res.status === 'cancelled') return;
+        if (res.status === 'missing_plugin' && typeof nativeApi.shareFile === 'function') {
+          const fb = await nativeApi.shareFile({
+            blob,
+            dataUrl: blob ? undefined : imgSrc,
+            fileName: 'Payment-Reminder-QR.png',
+            title: remTitle,
+            text: msgText,
+            dialogTitle: 'Share Payment Reminder'
+          });
+          if (fb.status === 'shared' || fb.status === 'cancelled') return;
         }
-      } else if (blob && navigator.clipboard && typeof navigator.clipboard.write === 'function' && typeof ClipboardItem === 'function') {
+      }
+      // Web browser fallback
+      if (!isNative && blob && typeof File === 'function' && navigator.share) {
+        const file = new File([blob], 'Payment-Reminder-QR.png', { type: 'image/png' });
+        const canFiles = typeof navigator.canShare === 'function' ? navigator.canShare({ files: [file] }) : true;
+        if (canFiles) {
+          await navigator.share({ files: [file], title: remTitle, text: msgText });
+          return;
+        }
+      }
+      let copiedImg = false;
+      if (!isNative && blob && navigator.clipboard && typeof navigator.clipboard.write === 'function' && typeof ClipboardItem === 'function') {
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
         copiedImg = true;
       }
-    } catch {}
-    if (!copiedImg) {
-      try {
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          await navigator.clipboard.writeText(msgText);
-        }
-      } catch {}
+      showToast(copiedImg ? 'QR copied! Paste & Send in WhatsApp' : 'Opening WhatsApp...');
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
     }
-    showToast(copiedImg ? 'QR/image copied! Paste from keyboard & Send' : 'Opening WhatsApp chat...');
     openWhatsAppDirect(phone, msgText);
   }
   function tsMs(t) {

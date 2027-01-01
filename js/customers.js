@@ -725,6 +725,7 @@
     if (!confirm(msg)) return false;
 
     const role = (window.AppUser && window.AppUser.role) || 'Staff';
+    const reopenedBills = [];
     try {
       const batch = AppDB.db.batch();
       if (linked.length) {
@@ -736,20 +737,34 @@
           const newPaid = Math.max(0, round2(curPaid - Number(lb.applied || 0)));
           const newBal = round2(total - newPaid);
           const newStatus = deriveStatus(total, newPaid);
+          const nextMode = newPaid > 0.01 ? (bill.paymentMode || 'Cash') : 'Unpaid';
+          const nextExp = safeExpireAt(total, newPaid, newStatus);
           batch.update(AppDB.collections.txns.doc(bill.id), {
             paid: newPaid,
             balance: newBal,
             status: newStatus,
-            paymentMode: newPaid > 0.01 ? (bill.paymentMode || 'Cash') : 'Unpaid',
-            expireAt: safeExpireAt(total, newPaid, newStatus),
+            paymentMode: nextMode,
+            expireAt: nextExp,
             updatedBy: role,
             updatedAt: AppDB.serverTimestamp()
           });
+          reopenedBills.push({ ...bill, paid: newPaid, balance: newBal, status: newStatus, paymentMode: nextMode, expireAt: nextExp });
         });
       }
       batch.delete(AppDB.collections.txns.doc(txnId));
       await batch.commit();
-      if (AppDB.txnsSync) AppDB.txnsSync.removeLocal(txnId);
+      if (AppDB.txnsSync) {
+        reopenedBills.forEach(rb => AppDB.txnsSync.upsertLocal(rb));
+        AppDB.txnsSync.removeLocal(txnId);
+      }
+      if (window.AppCustomerDB) {
+        if (typeof AppCustomerDB.syncOrder === 'function') {
+          reopenedBills.forEach(rb => AppCustomerDB.syncOrder(rb));
+        }
+        if (typeof AppCustomerDB.deleteOrder === 'function') {
+          AppCustomerDB.deleteOrder(txnId);
+        }
+      }
       showToast(linked.length ? 'Payment deleted & bills reopened' : 'Payment deleted');
       return true;
     } catch {
@@ -2772,6 +2787,7 @@
 
       try {
         const batch = AppDB.db.batch();
+        const updatedLinkedBills = [];
         alloc.lines.forEach(item => {
           const b = item.bill;
           const bTotal = round2(b.total || 0);
@@ -2779,14 +2795,24 @@
           const newPaid = round2(bPaid + item.applied);
           const newBal = round2(bTotal - newPaid);
           const newStatus = deriveStatus(bTotal, newPaid);
+          const nextExp = safeExpireAt(bTotal, newPaid, newStatus);
           batch.update(AppDB.collections.txns.doc(b.id), {
             paid: newPaid,
             balance: newBal,
             status: newStatus,
             paymentMode: payMode,
-            expireAt: safeExpireAt(bTotal, newPaid, newStatus),
+            expireAt: nextExp,
             updatedBy: role,
             updatedAt: AppDB.serverTimestamp()
+          });
+          updatedLinkedBills.push({
+            ...b,
+            partyPhone: b.partyPhone || party.phone || '',
+            paid: newPaid,
+            balance: newBal,
+            status: newStatus,
+            paymentMode: payMode,
+            expireAt: nextExp
           });
         });
 
@@ -2795,6 +2821,7 @@
           type: 'PAYMENT',
           partyId: party.id,
           partyName: caps(party.name),
+          partyPhone: party.phone || '',
           amount,
           linkedAmount: alloc.linkedTotal,
           unlinkedAmount: alloc.unlinked,
@@ -2810,6 +2837,16 @@
         };
         batch.set(payRef, payData);
         await batch.commit();
+
+        const localPayDoc = { ...payData, id: payRef.id };
+        if (AppDB.txnsSync) {
+          updatedLinkedBills.forEach(ub => AppDB.txnsSync.upsertLocal(ub));
+          AppDB.txnsSync.upsertLocal(localPayDoc);
+        }
+        if (window.AppCustomerDB && typeof AppCustomerDB.syncOrder === 'function') {
+          updatedLinkedBills.forEach(ub => AppCustomerDB.syncOrder(ub));
+          AppCustomerDB.syncOrder(localPayDoc);
+        }
 
         close();
         if (alloc.lines.length) {

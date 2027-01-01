@@ -333,7 +333,7 @@ jobs:
 
               private String resolveWhatsAppPackage(Context ctx) {
                   PackageManager pm = ctx.getPackageManager();
-                  String[] pkgs = new String[] { "com.whatsapp", "com.whatsapp.w4b" };
+                  String[] pkgs = new String[] { "com.whatsapp.w4b", "com.whatsapp" };
                   for (String p : pkgs) {
                       try {
                           pm.getPackageInfo(p, 0);

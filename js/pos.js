@@ -984,9 +984,7 @@
         background: #FFFFFF; border: 1px solid #DCECEF; border-radius: 9px;
         padding: 5px 8px; font-size: 12px;
       }
-      .pos-fs-sub-rate {
-        font-weight: 700; color: #006064;
-      }
+      .pos-fs-sub-rate { font-weight: 700; color: #006064; }
       .pos-fs-diff-box {
         background: #FFFFFF; border: 1.5px solid var(--brand-teal, #0097A7);
         border-radius: 10px; padding: 9px 10px;
@@ -3775,6 +3773,96 @@
     }
   }
 
+  // Pre-Save Atomic Token Reserve (0 extra reads — replaces post-save counter transaction!)
+  // Guarantees: (1) Real internet is live (blocks offline-queued duplicate bills),
+  // (2) Automatically grabs next free token if another phone took this number 10m or 11h ago.
+  function reserveTokenBeforeSave(outletKey, parsedNum, manuallyEdited) {
+    const ref = AppDB.collections.meta.doc('counters');
+    const key = normalizeOutletKey(outletKey);
+    const defOutlet = (window.AppOutlets && typeof window.AppOutlets.getDefault === 'function')
+      ? window.AppOutlets.getDefault()
+      : 'AVM 1';
+
+    return new Promise((resolve) => {
+      enqueueCounterTask(async () => {
+        try {
+          const txPromise = AppDB.db.runTransaction(async (tx) => {
+            const doc = await tx.get(ref);
+            const d = doc.exists ? (doc.data() || {}) : {};
+            const tokenMode = d.tokenMode === 'PER_OUTLET'
+              ? 'PER_OUTLET'
+              : (window.AppCounters.tokenMode === 'PER_OUTLET' ? 'PER_OUTLET' : 'SHARED');
+            const curByOut = (d.byOutlet && typeof d.byOutlet === 'object') ? { ...d.byOutlet } : {};
+            const hasExplicit = Object.prototype.hasOwnProperty.call(curByOut, key);
+            const dbOutLast = tokenMode === 'SHARED'
+              ? Math.max(Number(d.lastBillNo) || 0, hasExplicit ? (Number(curByOut[key]) || 0) : 0)
+              : (hasExplicit ? (Number(curByOut[key]) || 0) : (key === defOutlet ? (Number(d.lastBillNo) || 0) : 0));
+
+            if (!parsedNum || parsedNum <= 0) {
+              return { ok: true, assigned: null, bumped: false, takenLast: dbOutLast };
+            }
+
+            let assigned = parsedNum;
+            let bumped = false;
+            if (!manuallyEdited && dbOutLast >= parsedNum) {
+              assigned = dbOutLast + 1;
+              bumped = true;
+            }
+            const nextMax = Math.max(dbOutLast, assigned);
+            curByOut[key] = nextMax;
+            const upd = { byOutlet: curByOut, updatedAt: AppDB.serverTimestamp() };
+            if (tokenMode === 'SHARED') {
+              upd.lastBillNo = Math.max(Number(d.lastBillNo) || 0, nextMax);
+              if (window.AppOutlets && typeof window.AppOutlets.getAll === 'function') {
+                window.AppOutlets.getAll().forEach(o => {
+                  curByOut[o] = Math.max(Number(curByOut[o]) || 0, nextMax);
+                });
+              }
+            } else if (key === defOutlet) {
+              upd.lastBillNo = Math.max(Number(d.lastBillNo) || 0, nextMax);
+            }
+            tx.set(ref, upd, { merge: true });
+            return { ok: true, assigned, bumped, takenLast: dbOutLast };
+          });
+          const res = await withTimeout(txPromise, 12000);
+          if (res && res.assigned > 0) {
+            bumpLocalCounter(key, res.assigned);
+          }
+          resolve(res || { ok: true, assigned: parsedNum, bumped: false });
+        } catch (err) {
+          resolve({ ok: false, error: err });
+        }
+      });
+    });
+  }
+
+  function showSaveOfflineBlockModal(errMsg, onRetry) {
+    const old = document.getElementById('pos-offline-save-bg');
+    if (old) old.remove();
+    const bg = document.createElement('div');
+    bg.id = 'pos-offline-save-bg';
+    bg.className = 'pos-modal-bg';
+    bg.style.zIndex = '10095';
+    bg.innerHTML = `
+      <div class="pos-modal pos-issue-modal">
+        <div class="pos-issue-ico">!</div>
+        <h4 class="pos-unsaved-title" style="justify-content:center;">No Internet — Not Saved!</h4>
+        <p class="pos-unsaved-msg" style="margin-bottom:14px;">${esc(errMsg || 'Internet connection is OFF or unreachable. Turn ON mobile data / Wi-Fi so token numbers stay synced across all phones.')}</p>
+        <div class="pos-issue-stack">
+          <button type="button" class="btn-primary" id="pob-retry" style="width:100%;">Retry Save Now</button>
+          <button type="button" class="btn-danger" id="pob-stay" style="width:100%;border-color:#cbd5e1;color:#062C54;background:#F8FAFC;">Stay on Bill</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(bg);
+    const close = () => bg.remove();
+    bg.querySelector('#pob-stay').onclick = close;
+    bg.querySelector('#pob-retry').onclick = () => {
+      close();
+      if (onRetry) onRetry();
+    };
+  }
+
   function syncCounterInBackground(outletKey, parsedNum, isEdit, manuallyEdited) {
     if (!parsedNum || parsedNum <= 0) return Promise.resolve({ skipped: true });
     const ref = AppDB.collections.meta.doc('counters');
@@ -4141,7 +4229,7 @@
         }
       }
 
-      if (parsedTok) {
+      if (parsedTok && !job.counterAlreadySynced) {
         job.counterPromise = syncCounterInBackground(job.outlet, parsedTok, job.isEdit, job.tokenManuallyEdited).then((res) => {
           if (!res || res.skipped) return;
           if (job.writeFailed) return;
@@ -5561,6 +5649,11 @@
   }
 
   function openPosForm(txn = null, prefillParty = null) {
+    if (window.AppOnlineGuard && !window.AppOnlineGuard.check()) {
+      showToast('Internet is OFF — turn ON internet to make an entry');
+      return;
+    }
+    if (!AppDB.requireOnline()) return;
     if (typeof activePosLeaveCleanup === 'function') {
       activePosLeaveCleanup(false);
     }
@@ -6085,7 +6178,9 @@
       };
     }
 
-    function handleSave(mode) {
+    let isSavingNow = false;
+    async function handleSave(mode) {
+      if (isSavingNow) return;
       if (window.AppOnlineGuard && !window.AppOnlineGuard.check()) return;
       if (!AppDB.requireOnline()) return;
       if (!state.partyId && !state.partyName) {
@@ -6124,23 +6219,78 @@
         return;
       }
 
-      // Strict Duplicate Token Guard — block saving if token already exists in this outlet
-      const checkTok = caps(state.tokenNo || '').trim();
+      // Local Duplicate Token Guard — auto-bump if not manually edited, or prompt if manual
+      let checkTok = caps(state.tokenNo || '').trim();
       const checkOut = caps(state.outlet || '').trim();
       const dupFound = checkTok ? findDuplicateTokenTxn(checkTok, checkOut, isEdit ? txn.id : null) : null;
       if (dupFound) {
         const nextFreeTok = getSuggestedNextToken(checkOut);
-        showToast(`Token #${checkTok} already exists! Please change token.`);
-        checkTokenDupLive(false);
-        openDupTokenBlockModal(checkTok, checkOut, dupFound, nextFreeTok, (newTok) => {
-          state.tokenNo = newTok;
-          state.tokenManuallyEdited = false;
+        if (!isEdit && !state.tokenManuallyEdited && nextFreeTok) {
+          checkTok = String(nextFreeTok);
+          state.tokenNo = checkTok;
           const tokInp = document.getElementById('pos-token');
-          if (tokInp) tokInp.value = newTok;
+          if (tokInp) tokInp.value = checkTok;
           checkTokenDupLive(false);
-          handleSave(mode);
-        });
-        return;
+        } else {
+          showToast(`Token #${checkTok} already exists! Please change token.`);
+          checkTokenDupLive(false);
+          openDupTokenBlockModal(checkTok, checkOut, dupFound, nextFreeTok, (newTok) => {
+            state.tokenNo = newTok;
+            state.tokenManuallyEdited = false;
+            const tokInp = document.getElementById('pos-token');
+            if (tokInp) tokInp.value = newTok;
+            checkTokenDupLive(false);
+            handleSave(mode);
+          });
+          return;
+        }
+      }
+
+      // Pre-Save Atomic Server Token Reserve (0 extra reads — proves real internet is ON & prevents ALL multi-device duplicates)
+      const saveBtn = document.getElementById('pos-save-btn');
+      const saveNewBtn = document.getElementById('pos-save-new-btn');
+      const origSaveTxt = saveBtn ? saveBtn.textContent : (isEdit ? 'Update' : 'Save');
+      const origNewTxt = saveNewBtn ? saveNewBtn.textContent : 'Save & New';
+      const setBtnsBusy = (busy) => {
+        isSavingNow = busy;
+        if (saveBtn) {
+          saveBtn.disabled = busy;
+          saveBtn.textContent = busy ? 'Saving...' : origSaveTxt;
+        }
+        if (saveNewBtn) {
+          saveNewBtn.disabled = busy;
+          saveNewBtn.textContent = busy ? 'Saving...' : origNewTxt;
+        }
+      };
+
+      let finalTokenNo = checkTok;
+      let counterAlreadySynced = false;
+      let wasAutoBumped = false;
+      const parsedPre = parseTokenNum(finalTokenNo);
+
+      if (!isEdit) {
+        setBtnsBusy(true);
+        const res = await reserveTokenBeforeSave(checkOut, parsedPre, Boolean(state.tokenManuallyEdited));
+        if (!res || !res.ok) {
+          setBtnsBusy(false);
+          if (window.AppOnlineGuard && navigator.onLine === false) {
+            window.AppOnlineGuard.check();
+            return;
+          }
+          const errCode = res && res.error && res.error.code;
+          const msg = errCode === 'resource-exhausted'
+            ? 'Daily Firebase quota limit reached. Cannot verify token right now.'
+            : 'Internet is OFF or not reaching the server. Bill was NOT saved — turn ON internet and tap Retry Save.';
+          showToast('No internet — bill not saved!');
+          showSaveOfflineBlockModal(msg, () => handleSave(mode));
+          return;
+        }
+        counterAlreadySynced = true;
+        if (res.assigned && res.assigned > 0) {
+          finalTokenNo = String(res.assigned);
+          state.tokenNo = finalTokenNo;
+          wasAutoBumped = Boolean(res.bumped);
+        }
       }
 
       const subtotal = getSubtotal();
@@ -6152,11 +6302,11 @@
       const paymentMode = paid > 0.01 ? state.paymentMode : 'Unpaid';
       const role = (window.AppUser && window.AppUser.role) || 'Staff';
       const nowMs = Date.now();
-      const tokenNo = caps(state.tokenNo || '').trim();
+      const tokenNo = caps(finalTokenNo || '').trim();
       const outletKey = caps(state.outlet || '').trim();
       const liveParty = window.AppParties.find(p => p.id === state.partyId);
 
-      // Generate Firestore document ref locally (zero network wait)
+      // Generate Firestore document ref locally
       const docRef = isEdit
         ? AppDB.collections.txns.doc(txn.id)
         : AppDB.collections.txns.doc();
@@ -6233,6 +6383,7 @@
         tokenNo,
         outlet: outletKey,
         tokenManuallyEdited: Boolean(state.tokenManuallyEdited),
+        counterAlreadySynced,
         state: 'syncing',
         errorMsg: '',
         writeDone: false,
@@ -6241,9 +6392,13 @@
       bgSyncStates.set(txnId, job);
       if (AppDB.txnsSync) AppDB.txnsSync.upsertLocal(localDoc);
 
-      // Close / reset screen immediately (instant UX!)
+      // Close / reset screen immediately
+      isSavingNow = false;
       formSaved = true;
-      showToast(isEdit ? (tokenNo ? `${tokenNo} updated` : 'Updated') : (tokenNo ? `${tokenNo} saved` : 'Saved'));
+      const toastMsg = isEdit
+        ? (tokenNo ? `${tokenNo} updated` : 'Updated')
+        : (wasAutoBumped ? `Saved as Token #${tokenNo} (previous already used)` : (tokenNo ? `${tokenNo} saved` : 'Saved'));
+      showToast(toastMsg);
       if (mode === 'new') {
         cleanupLeaveGuard(false);
         activeTxnId = null;
@@ -6253,7 +6408,7 @@
         goHomeTxnTab();
       }
 
-      // Push Firestore write, duplicate check & counter sync AFTER frame paints
+      // Push Firestore write AFTER frame paints
       setTimeout(() => executeBgWriteJob(job, false), 0);
 
       if (!isEdit && window.AppTagPrinter && AppTagPrinter.getConfig().promptAfterSaveDc && AppTagPrinter.canPrint()) {

@@ -1,1 +1,495 @@
+name: Build ProLaundrywala APK
 
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish-ota:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build OTA Web Bundle (ota-bundle.zip)
+        env:
+          RUN_NUM: ${{ github.run_number }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          V_NAME="1.0.${RUN_NUM}"
+          mkdir -p www
+          cp index.html www/
+          cp style.css www/
+          cp -r js www/
+          if [ -d css ]; then cp -r css www/; fi
+          if [ -d images ]; then cp -r images www/; fi
+          if [ -f manifest.json ]; then cp manifest.json www/; fi
+          printf '{"repo":"%s","version":"%s"}\n' "$GH_REPO" "$V_NAME" > www/ota-config.json
+          (cd www && zip -rq ../ota-bundle.zip .)
+          printf '{"version":"%s","url":"https://github.com/%s/releases/download/ota-latest/ota-bundle.zip","builtAt":"%s"}\n' \
+            "$V_NAME" "$GH_REPO" "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" > ota-version.json
+
+      - name: Publish OTA Bundle to GitHub Release (ota-latest)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_NUM: ${{ github.run_number }}
+        run: |
+          V_NAME="1.0.${RUN_NUM}"
+          if gh release view ota-latest >/dev/null 2>&1; then
+            gh release upload ota-latest ota-bundle.zip ota-version.json --clobber
+            gh release edit ota-latest --title "OTA Latest (v${V_NAME})" --notes "Auto-published OTA web bundle v${V_NAME}"
+          else
+            gh release create ota-latest ota-bundle.zip ota-version.json --title "OTA Latest (v${V_NAME})" --notes "Auto-published OTA web bundle v${V_NAME}"
+          fi
+
+  build-android:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Prepare web assets (www/)
+        env:
+          RUN_NUM: ${{ github.run_number }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          mkdir -p www
+          cp index.html www/
+          cp style.css www/
+          cp -r js www/
+          if [ -d css ]; then cp -r css www/; fi
+          if [ -d images ]; then cp -r images www/; fi
+          if [ -f manifest.json ]; then cp manifest.json www/; fi
+          printf '{"repo":"%s","version":"1.0.%s"}\n' "$GH_REPO" "$RUN_NUM" > www/ota-config.json
+
+      - name: Install Capacitor & Plugins
+        run: npm install
+
+      - name: Add Android Platform
+        run: npx cap add android
+
+      - name: Add Contacts & Background Location Permissions to AndroidManifest
+        run: |
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          if ! grep -q "READ_CONTACTS" "$MANIFEST"; then
+            sed -i 's|<uses-permission android:name="android.permission.INTERNET" />|<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.READ_CONTACTS" />\n    <uses-permission android:name="android.permission.WRITE_CONTACTS" />|' "$MANIFEST"
+          fi
+          if ! grep -q "ACCESS_BACKGROUND_LOCATION" "$MANIFEST"; then
+            sed -i 's|<uses-permission android:name="android.permission.INTERNET" />|<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />\n    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />\n    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />|' "$MANIFEST"
+          fi
+          if ! grep -q "com.whatsapp" "$MANIFEST"; then
+            sed -i 's|</manifest>|    <queries>\n        <package android:name="com.whatsapp" />\n        <package android:name="com.whatsapp.w4b" />\n    </queries>\n</manifest>|' "$MANIFEST"
+          fi
+
+      - name: Ensure FileProvider Cache Path
+        run: |
+          FP="android/app/src/main/res/xml/file_paths.xml"
+          if [ -f "$FP" ]; then
+            if ! grep -q "my_cache_images" "$FP"; then
+              sed -i 's|</paths>|    <cache-path name="my_cache_images" path="." />\n</paths>|' "$FP"
+            fi
+            if ! grep -q "shared_bills" "$FP"; then
+              sed -i 's|</paths>|    <cache-path name="shared_bills" path="shared_bills/" />\n</paths>|' "$FP"
+            fi
+          fi
+
+      - name: Add Native Image Clipboard Plugin
+        run: |
+          PKG_DIR="android/app/src/main/java/com/prolaundrywala/billing"
+          mkdir -p "$PKG_DIR"
+
+          cat << 'EOF' > "$PKG_DIR/ImageClipboardPlugin.java"
+          package com.prolaundrywala.billing;
+
+          import android.app.Activity;
+          import android.content.ClipData;
+          import android.content.ClipboardManager;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.net.Uri;
+          import android.provider.Settings;
+          import android.util.Base64;
+          import androidx.core.content.FileProvider;
+          import com.getcapacitor.JSObject;
+          import com.getcapacitor.Plugin;
+          import com.getcapacitor.PluginCall;
+          import com.getcapacitor.PluginMethod;
+          import com.getcapacitor.annotation.CapacitorPlugin;
+          import java.io.File;
+          import java.io.FileOutputStream;
+
+          @CapacitorPlugin(name = "ImageClipboard")
+          public class ImageClipboardPlugin extends Plugin {
+
+              @PluginMethod
+              public void copyImage(PluginCall call) {
+                  String rawData = call.getString("data", "");
+                  if (rawData == null || rawData.trim().isEmpty()) {
+                      call.reject("Image data is empty");
+                      return;
+                  }
+                  String mimeType = call.getString("mimeType", "image/png");
+                  if (mimeType == null || mimeType.trim().isEmpty()) {
+                      mimeType = "image/png";
+                  }
+                  String label = call.getString("label", "Image");
+                  if (label == null || label.trim().isEmpty()) {
+                      label = "Image";
+                  }
+
+                  try {
+                      int comma = rawData.indexOf(',');
+                      String b64 = comma >= 0 ? rawData.substring(comma + 1) : rawData;
+                      byte[] bytes = Base64.decode(b64, Base64.DEFAULT);
+                      if (bytes == null || bytes.length == 0) {
+                          call.reject("Decoded image is empty");
+                          return;
+                      }
+
+                      Context ctx = getContext();
+                      File cacheDir = ctx.getCacheDir();
+                      long now = System.currentTimeMillis();
+
+                      File[] existing = cacheDir.listFiles();
+                      if (existing != null) {
+                          for (File f : existing) {
+                              String nm = f.getName();
+                              if (nm.startsWith("clip_") && (now - f.lastModified() > 300000L)) {
+                                  //noinspection ResultOfMethodCallIgnored
+                                  f.delete();
+                              }
+                          }
+                      }
+
+                      String lowerMime = mimeType.toLowerCase();
+                      String ext = (lowerMime.contains("jpeg") || lowerMime.contains("jpg")) ? ".jpg" : ".png";
+                      File outFile = new File(cacheDir, "clip_" + now + ext);
+
+                      try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                          fos.write(bytes);
+                          fos.flush();
+                      }
+
+                      final String authority = ctx.getPackageName() + ".fileprovider";
+                      final Uri contentUri = FileProvider.getUriForFile(ctx, authority, outFile);
+
+                      grantSafe(ctx, "com.whatsapp", contentUri);
+                      grantSafe(ctx, "com.whatsapp.w4b", contentUri);
+                      try {
+                          String ime = Settings.Secure.getString(ctx.getContentResolver(), Settings.Secure.DEFAULT_INPUT_METHOD);
+                          if (ime != null && ime.contains("/")) {
+                              grantSafe(ctx, ime.substring(0, ime.indexOf('/')), contentUri);
+                          }
+                      } catch (Exception ignored) {}
+
+                      final String finalLabel = label;
+                      final Activity activity = getActivity();
+                      if (activity == null) {
+                          call.reject("Activity unavailable");
+                          return;
+                      }
+
+                      activity.runOnUiThread(() -> {
+                          try {
+                              ClipboardManager clipboard = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
+                              if (clipboard == null) {
+                                  call.reject("Clipboard service unavailable");
+                                  return;
+                              }
+                              ClipData clip = ClipData.newUri(ctx.getContentResolver(), finalLabel, contentUri);
+                              clipboard.setPrimaryClip(clip);
+                              JSObject ret = new JSObject();
+                              ret.put("uri", contentUri.toString());
+                              call.resolve(ret);
+                          } catch (Exception e) {
+                              call.reject("Clipboard error: " + e.getMessage());
+                          }
+                      });
+                  } catch (Exception e) {
+                      call.reject("Failed to copy image: " + e.getMessage());
+                  }
+              }
+
+              private void grantSafe(Context ctx, String pkg, Uri uri) {
+                  try {
+                      ctx.grantUriPermission(pkg, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                  } catch (Exception ignored) {}
+              }
+          }
+          EOF
+
+          cat << 'EOF' > "$PKG_DIR/BillSharePlugin.java"
+          package com.prolaundrywala.billing;
+
+          import android.app.Activity;
+          import android.content.ClipData;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.pm.PackageManager;
+          import android.net.Uri;
+          import android.util.Base64;
+          import androidx.core.content.FileProvider;
+          import com.getcapacitor.JSObject;
+          import com.getcapacitor.Plugin;
+          import com.getcapacitor.PluginCall;
+          import com.getcapacitor.PluginMethod;
+          import com.getcapacitor.annotation.CapacitorPlugin;
+          import java.io.File;
+          import java.io.FileOutputStream;
+
+          @CapacitorPlugin(name = "BillShare")
+          public class BillSharePlugin extends Plugin {
+
+              @PluginMethod
+              public void shareImage(PluginCall call) {
+                  shareInternal(call, "image/png");
+              }
+
+              @PluginMethod
+              public void shareFile(PluginCall call) {
+                  String mime = call.getString("mimeType", "image/png");
+                  if (mime == null || mime.trim().isEmpty()) {
+                      mime = "image/png";
+                  }
+                  shareInternal(call, mime);
+              }
+
+              private void shareInternal(PluginCall call, String mimeType) {
+                  String rawBase64 = call.getString("base64", "");
+                  if (rawBase64 == null || rawBase64.trim().isEmpty()) {
+                      call.reject("File data is empty");
+                      return;
+                  }
+                  String filename = call.getString("filename", "");
+                  String text = call.getString("text", "");
+                  String phone = call.getString("phone", "");
+
+                  try {
+                      int comma = rawBase64.indexOf(',');
+                      String b64 = comma >= 0 ? rawBase64.substring(comma + 1) : rawBase64;
+                      byte[] bytes = Base64.decode(b64, Base64.DEFAULT);
+                      if (bytes == null || bytes.length == 0) {
+                          call.reject("Decoded file is empty");
+                          return;
+                      }
+
+                      Context ctx = getContext();
+                      File shareDir = new File(ctx.getCacheDir(), "shared_bills");
+                      if (!shareDir.exists()) {
+                          //noinspection ResultOfMethodCallIgnored
+                          shareDir.mkdirs();
+                      }
+
+                      long now = System.currentTimeMillis();
+                      File[] oldFiles = shareDir.listFiles();
+                      if (oldFiles != null) {
+                          for (File f : oldFiles) {
+                              if (now - f.lastModified() > 600000L) {
+                                  //noinspection ResultOfMethodCallIgnored
+                                  f.delete();
+                              }
+                          }
+                      }
+
+                      String safeName = sanitizeFilename(filename, mimeType);
+                      File outFile = new File(shareDir, safeName);
+                      try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                          fos.write(bytes);
+                          fos.flush();
+                      }
+
+                      final String authority = ctx.getPackageName() + ".fileprovider";
+                      final Uri contentUri = FileProvider.getUriForFile(ctx, authority, outFile);
+
+                      final String waPkg = resolveWhatsAppPackage(ctx);
+                      final String waJid = buildWhatsAppJid(phone);
+                      final String finalMime = mimeType;
+                      final String finalText = (text != null) ? text : "";
+                      final Activity activity = getActivity();
+                      if (activity == null) {
+                          call.reject("Activity unavailable");
+                          return;
+                      }
+
+                      activity.runOnUiThread(() -> {
+                          try {
+                              Intent sendIntent = new Intent(Intent.ACTION_SEND);
+                              sendIntent.setType(finalMime);
+                              sendIntent.putExtra(Intent.EXTRA_STREAM, contentUri);
+                              sendIntent.setClipData(ClipData.newRawUri(safeName, contentUri));
+                              if (!finalText.isEmpty()) {
+                                  sendIntent.putExtra(Intent.EXTRA_TEXT, finalText);
+                              }
+                              sendIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+
+                              if (waPkg != null) {
+                                  try {
+                                      ctx.grantUriPermission(waPkg, contentUri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                                  } catch (Exception ignored) {}
+                                  sendIntent.setPackage(waPkg);
+                                  if (waJid != null) {
+                                      sendIntent.putExtra("jid", waJid);
+                                  }
+                                  try {
+                                      activity.startActivity(sendIntent);
+                                      JSObject ret = new JSObject();
+                                      ret.put("status", "shared");
+                                      ret.put("target", waPkg);
+                                      call.resolve(ret);
+                                      return;
+                                  } catch (Exception ignored) {
+                                      sendIntent.setPackage(null);
+                                      sendIntent.removeExtra("jid");
+                                  }
+                              }
+
+                              Intent chooser = Intent.createChooser(sendIntent, "Share via");
+                              chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                              activity.startActivity(chooser);
+                              JSObject ret = new JSObject();
+                              ret.put("status", "shared");
+                              ret.put("target", "chooser");
+                              call.resolve(ret);
+                          } catch (Exception e) {
+                              call.reject("Share error: " + e.getMessage());
+                          }
+                      });
+                  } catch (Exception e) {
+                      call.reject("Failed to share file: " + e.getMessage());
+                  }
+              }
+
+              private String resolveWhatsAppPackage(Context ctx) {
+                  PackageManager pm = ctx.getPackageManager();
+                  String[] pkgs = new String[] { "com.whatsapp.w4b", "com.whatsapp" };
+                  for (String p : pkgs) {
+                      try {
+                          pm.getPackageInfo(p, 0);
+                          return p;
+                      } catch (Exception ignored) {}
+                  }
+                  return null;
+              }
+
+              private String buildWhatsAppJid(String rawPhone) {
+                  if (rawPhone == null) return null;
+                  String digits = rawPhone.replaceAll("\\D+", "");
+                  if (digits.length() == 10) {
+                      return "91" + digits + "@s.whatsapp.net";
+                  }
+                  if (digits.length() > 10) {
+                      return digits + "@s.whatsapp.net";
+                  }
+                  return null;
+              }
+
+              private String sanitizeFilename(String name, String mimeType) {
+                  String defExt = (mimeType != null && mimeType.toLowerCase().contains("pdf")) ? ".pdf" : ".png";
+                  String clean = (name == null ? "" : name.trim().replaceAll("[^a-zA-Z0-9._-]+", "-"));
+                  if (clean.isEmpty()) {
+                      clean = "ProLaundrywala-" + System.currentTimeMillis() + defExt;
+                  }
+                  if (!clean.contains(".")) {
+                      clean = clean + defExt;
+                  }
+                  return clean;
+              }
+          }
+          EOF
+
+          cat << 'EOF' > "$PKG_DIR/MainActivity.java"
+          package com.prolaundrywala.billing;
+
+          import android.os.Bundle;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  registerPlugin(ImageClipboardPlugin.class);
+                  registerPlugin(BillSharePlugin.class);
+                  super.onCreate(savedInstanceState);
+              }
+          }
+          EOF
+
+      - name: Generate App Icons & Splash Screen
+        run: |
+          if [ -f assets/icon.png ]; then
+            cp assets/icon.png assets/icon-only.png
+            cp assets/icon.png assets/icon-foreground.png
+            npx capacitor-assets generate --android --iconBackgroundColor '#FFFFFF' --splashBackgroundColor '#FFFFFF'
+          fi
+
+      - name: Auto-Increment Android versionCode & versionName
+        env:
+          RUN_NUM: ${{ github.run_number }}
+        run: |
+          V_CODE=$((10 + RUN_NUM))
+          V_NAME="1.0.${RUN_NUM}"
+          echo "Setting versionCode=${V_CODE}, versionName=${V_NAME}"
+          sed -i "s/versionCode [0-9]\+/versionCode ${V_CODE}/" android/app/build.gradle
+          sed -i "s/versionName \"[^\"]*\"/versionName \"${V_NAME}\"/" android/app/build.gradle
+
+      - name: Sync Capacitor
+        run: npx cap sync android
+
+      - name: Build Signed Release APK (or Debug Fallback)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          cd android
+          chmod +x gradlew
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            echo "Signing with persistent Android release keystore..."
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 -d > app/release-keystore.jks
+            cat << 'GRADLE_EOF' >> app/build.gradle
+
+          android {
+              signingConfigs {
+                  release {
+                      storeFile file("release-keystore.jks")
+                      storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                      keyAlias System.getenv("ANDROID_KEY_ALIAS")
+                      keyPassword System.getenv("ANDROID_KEY_PASSWORD")
+                  }
+              }
+              buildTypes {
+                  release {
+                      signingConfig signingConfigs.release
+                  }
+              }
+          }
+          GRADLE_EOF
+            ./gradlew assembleRelease
+            cp app/build/outputs/apk/release/app-release.apk ../ProLaundrywala.apk
+          else
+            echo "Keystore secrets not set — building unsigned debug APK..."
+            ./gradlew assembleDebug
+            cp app/build/outputs/apk/debug/app-debug.apk ../ProLaundrywala.apk
+          fi
+
+      - name: Upload ProLaundrywala APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ProLaundrywala-APK
+          path: ProLaundrywala.apk

@@ -90,7 +90,8 @@ jobs:
           sed -i 's|gradle-[0-9.]*-all\.zip|gradle-8.9-all.zip|g' android/gradle/wrapper/gradle-wrapper.properties
           sed -i 's|gradle-[0-9.]*-bin\.zip|gradle-8.9-bin.zip|g' android/gradle/wrapper/gradle-wrapper.properties
           sed -i 's|compileSdkVersion = [0-9]*|compileSdkVersion = 35|g' android/variables.gradle
-          grep -E "tools\.build:gradle|compileSdkVersion|distributionUrl" android/build.gradle android/variables.gradle android/gradle/wrapper/gradle-wrapper.properties
+          sed -i 's|minSdkVersion = [0-9]*|minSdkVersion = 23|g' android/variables.gradle
+          grep -E "tools\.build:gradle|compileSdkVersion|minSdkVersion|distributionUrl" android/build.gradle android/variables.gradle android/gradle/wrapper/gradle-wrapper.properties
 
       - name: Add Contacts & Background Location Permissions to AndroidManifest
         run: |
